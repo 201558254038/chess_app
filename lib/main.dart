@@ -34,7 +34,55 @@ class _ChessGamePageState extends State<ChessGamePage> {
   final ChessBoard _board = ChessBoard();
   Point<int>? _selectedPoint;
   ChessColor _currentTurn = ChessColor.red;
+  bool _isGameOver = false; // 是否已结束
+  /// 检查游戏是否结束并弹窗提示
+  void _checkGameOver() {
+    bool redKingAlive = _board.isKingAlive(ChessColor.red);
+    bool blackKingAlive = _board.isKingAlive(ChessColor.black);
 
+    if (!redKingAlive || !blackKingAlive) {
+      _isGameOver = true;
+      final String winnerText = !blackKingAlive ? "红方胜利！" : "黑方（AI）胜利！";
+
+      showDialog(
+        context: context,
+        barrierDismissible: false, // 点击外部不关闭
+        builder: (context) =>
+            AlertDialog(
+              title: const Text('游戏结束', textAlign: TextAlign.center),
+              content: Text(
+                winnerText,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: !blackKingAlive ? Colors.red.shade800 : Colors.black,
+                ),
+              ),
+              actionsAlignment: MainAxisAlignment.center,
+              actions: [
+                ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    _resetGame();
+                  },
+                  child: const Text('重新开始'),
+                ),
+              ],
+            ),
+      );
+    }
+  }
+
+  /// 重新开始游戏
+  void _resetGame() {
+    setState(() {
+      _board.reset();
+      _selectedPoint = null;
+      _currentTurn = ChessColor.red;
+      _isGameOver = false;
+    });
+  }
   @override
   Widget build(BuildContext context) {
     // 动态计算当前选中棋子的可落子列表
@@ -48,6 +96,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
             ? "红方执先"
             : "黑方思考"})'),
         centerTitle: true,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: '重新开始',
+            onPressed: _resetGame,
+          ),
+        ],
       ),
       backgroundColor: const Color(0xFFF5E6C8),
       body: Center(
@@ -85,9 +140,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 点击棋盘交互逻辑（修复 Null 类型错误）
+  /// 点击棋盘交互逻辑
   void _handleTap(TapDownDetails details, BuildContext context) {
-    // 如果当前不是玩家回合（AI 在思考中），禁止点击
-    if (_currentTurn == ChessColor.black) return;
+    // 游戏结束或 AI 思考中时禁用操作
+    if (_isGameOver || _currentTurn == ChessColor.black) return;
 
     final RenderBox renderBox = context.findRenderObject() as RenderBox;
     final size = renderBox.size;
@@ -123,18 +179,22 @@ class _ChessGamePageState extends State<ChessGamePage> {
         } else {
           bool legal = _board.isValidMove(fromRow, fromCol, row, col);
           if (legal) {
-            // 1. 玩家执行移动
+            // 1. 执行玩家落子
             _board.pieces[row][col] = selectedPiece;
             _board.pieces[fromRow][fromCol] = null;
             _selectedPoint = null;
 
-            // 2. 切换到 AI 回合
-            _currentTurn = ChessColor.black;
+            // 2. 检查玩家这一步是否吃掉了黑将
+            _checkGameOver();
 
-            // 3. 延时 300ms 模拟 AI 思考，提升交互逼真度
-            Future.delayed(const Duration(milliseconds: 300), () {
-              _makeAIMove();
-            });
+            // 3. 如果游戏未结束，切换到 AI 回合
+            if (!_isGameOver) {
+              _currentTurn = ChessColor.black;
+
+              Future.delayed(const Duration(milliseconds: 300), () {
+                _makeAIMove();
+              });
+            }
           }
         }
       }
@@ -143,7 +203,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
   /// 执行 AI 落子
   void _makeAIMove() {
-    // 深度设为 2（极速响应且具备基础智商）
+    if (_isGameOver) return;
+
     final aiMove = ChessAI.getBestMove(_board, ChessColor.black, depth: 2);
 
     if (aiMove != null) {
@@ -152,11 +213,17 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _board.pieces[aiMove.to.x][aiMove.to.y] = fromPiece;
         _board.pieces[aiMove.from.x][aiMove.from.y] = null;
 
-        // 切回玩家回合
-        _currentTurn = ChessColor.red;
+        // 1. 检查 AI 这一步是否吃掉了红帅
+        _checkGameOver();
+
+        // 2. 如果游戏未结束，切回玩家回合
+        if (!_isGameOver) {
+          _currentTurn = ChessColor.red;
+        }
       });
     }
   }
+
 }
 
 /// 棋盘与棋子的自定义绘制器
