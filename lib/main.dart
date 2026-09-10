@@ -86,59 +86,76 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
   /// 点击棋盘交互逻辑（修复 Null 类型错误）
   void _handleTap(TapDownDetails details, BuildContext context) {
+    // 如果当前不是玩家回合（AI 在思考中），禁止点击
+    if (_currentTurn == ChessColor.black) return;
+
     final RenderBox renderBox = context.findRenderObject() as RenderBox;
     final size = renderBox.size;
 
     final cellWidth = size.width / 8;
     final cellHeight = size.height / 9;
 
-    int col = (details.localPosition.dx / cellWidth).round();
-    int row = (details.localPosition.dy / cellHeight).round();
-
-    col = col.clamp(0, 8);
-    row = row.clamp(0, 9);
+    int col = (details.localPosition.dx / cellWidth).round().clamp(0, 8);
+    int row = (details.localPosition.dy / cellHeight).round().clamp(0, 9);
 
     setState(() {
       final clickedPiece = _board.pieces[row][col];
 
       if (_selectedPoint == null) {
-        // 只能选中属于当前回合阵营的棋子
         if (clickedPiece != null && clickedPiece.color == _currentTurn) {
-          _selectedPoint = Point(row, col);
+          _selectedPoint = Point<int>(row, col);
         }
       } else {
         final fromRow = _selectedPoint!.x;
         final fromCol = _selectedPoint!.y;
         final selectedPiece = _board.pieces[fromRow][fromCol];
 
-        // 防护：如果先前选中的起点棋子意外为空，重置选中状态
         if (selectedPiece == null) {
           _selectedPoint = null;
           return;
         }
 
         if (fromRow == row && fromCol == col) {
-          // 1. 点击同一个棋子：取消选中
           _selectedPoint = null;
         } else
         if (clickedPiece != null && clickedPiece.color == selectedPiece.color) {
-          // 2. 点击己方另一个棋子：安全地切换选中目标
-          _selectedPoint = Point(row, col);
+          _selectedPoint = Point<int>(row, col);
         } else {
-          // 3. 校验走法合法性并执行移动
           bool legal = _board.isValidMove(fromRow, fromCol, row, col);
           if (legal) {
+            // 1. 玩家执行移动
             _board.pieces[row][col] = selectedPiece;
             _board.pieces[fromRow][fromCol] = null;
             _selectedPoint = null;
 
-            // 切换回合
-            _currentTurn =
-            _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red;
+            // 2. 切换到 AI 回合
+            _currentTurn = ChessColor.black;
+
+            // 3. 延时 300ms 模拟 AI 思考，提升交互逼真度
+            Future.delayed(const Duration(milliseconds: 300), () {
+              _makeAIMove();
+            });
           }
         }
       }
     });
+  }
+
+  /// 执行 AI 落子
+  void _makeAIMove() {
+    // 深度设为 2（极速响应且具备基础智商）
+    final aiMove = ChessAI.getBestMove(_board, ChessColor.black, depth: 2);
+
+    if (aiMove != null) {
+      setState(() {
+        final fromPiece = _board.pieces[aiMove.from.x][aiMove.from.y];
+        _board.pieces[aiMove.to.x][aiMove.to.y] = fromPiece;
+        _board.pieces[aiMove.from.x][aiMove.from.y] = null;
+
+        // 切回玩家回合
+        _currentTurn = ChessColor.red;
+      });
+    }
   }
 }
 

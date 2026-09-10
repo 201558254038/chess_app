@@ -305,4 +305,194 @@ class ChessBoard {
     }
     return legalMoves;
   }
+
+  // 在 lib/chess_model.dart 的 ChessBoard 类中追加：
+
+  /// 检查某一方的“帥/將”是否还存活
+  bool isKingAlive(ChessColor color) {
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final piece = pieces[r][c];
+        if (piece != null &&
+            piece.type == ChessType.king &&
+            piece.color == color) {
+          return true; // 帅/将还在
+        }
+      }
+    }
+    return false; // 帅/将已被吃
+  }
+
+  /// 重置棋局（重新开始）
+  void reset() {
+    // 清空棋盘
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        pieces[r][c] = null;
+      }
+    }
+    // 重新摆盘
+    initBoard();
+  }
+}
+// lib/chess_model.dart 的末尾追加
+
+/// 象棋简易 AI 评估与搜索引擎
+class ChessAI {
+  /// 棋子基础价值表
+  static const Map<ChessType, int> pieceValues = {
+    ChessType.king: 10000,
+    ChessType.rook: 90,
+    ChessType.cannon: 45,
+    ChessType.knight: 40,
+    ChessType.elephant: 20,
+    ChessType.advisor: 20,
+    ChessType.pawn: 10,
+  };
+
+  /// 估值函数：计算当前棋盘局势得分（针对 color 阵营）
+  static int evaluateBoard(ChessBoard board, ChessColor color) {
+    int score = 0;
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final piece = board.pieces[r][c];
+        if (piece != null) {
+          int value = pieceValues[piece.type] ?? 0;
+
+          // 兵/卒过河价值加倍
+          if (piece.type == ChessType.pawn) {
+            if (piece.color == ChessColor.red && r < 5) value += 10;
+            if (piece.color == ChessColor.black && r > 4) value += 10;
+          }
+
+          if (piece.color == color) {
+            score += value;
+          } else {
+            score -= value;
+          }
+        }
+      }
+    }
+    return score;
+  }
+
+  /// AI 思考最佳走法（深度 depth 控制难度，单机 2~3 层即可）
+  static Move? getBestMove(
+    ChessBoard board,
+    ChessColor aiColor, {
+    int depth = 2,
+  }) {
+    List<Move> allMoves = _getAllLegalMoves(board, aiColor);
+    if (allMoves.isEmpty) return null;
+
+    Move? bestMove;
+    int bestScore = -999999;
+
+    for (var move in allMoves) {
+      // 1. 模拟落子
+      final targetBackup = board.pieces[move.to.x][move.to.y];
+      board.pieces[move.to.x][move.to.y] =
+          board.pieces[move.from.x][move.from.y];
+      board.pieces[move.from.x][move.from.y] = null;
+
+      // 2. 递归评估对手应对后的得分
+      int score = _minimax(board, depth - 1, -999999, 999999, false, aiColor);
+
+      // 3. 撤销落子
+      board.pieces[move.from.x][move.from.y] =
+          board.pieces[move.to.x][move.to.y];
+      board.pieces[move.to.x][move.to.y] = targetBackup;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestMove = move;
+      }
+    }
+
+    return bestMove;
+  }
+
+  /// Alpha-Beta 剪枝递归搜索
+  static int _minimax(
+    ChessBoard board,
+    int depth,
+    int alpha,
+    int beta,
+    bool isMaximizing,
+    ChessColor aiColor,
+  ) {
+    if (depth == 0) {
+      return evaluateBoard(board, aiColor);
+    }
+
+    ChessColor currentTurn = isMaximizing
+        ? aiColor
+        : (aiColor == ChessColor.red ? ChessColor.black : ChessColor.red);
+    List<Move> moves = _getAllLegalMoves(board, currentTurn);
+
+    if (isMaximizing) {
+      int maxEval = -999999;
+      for (var move in moves) {
+        final backup = board.pieces[move.to.x][move.to.y];
+        board.pieces[move.to.x][move.to.y] =
+            board.pieces[move.from.x][move.from.y];
+        board.pieces[move.from.x][move.from.y] = null;
+
+        int eval = _minimax(board, depth - 1, alpha, beta, false, aiColor);
+
+        board.pieces[move.from.x][move.from.y] =
+            board.pieces[move.to.x][move.to.y];
+        board.pieces[move.to.x][move.to.y] = backup;
+
+        maxEval = eval > maxEval ? eval : maxEval;
+        alpha = alpha > eval ? alpha : eval;
+        if (beta <= alpha) break; // Beta 剪枝
+      }
+      return maxEval;
+    } else {
+      int minEval = 999999;
+      for (var move in moves) {
+        final backup = board.pieces[move.to.x][move.to.y];
+        board.pieces[move.to.x][move.to.y] =
+            board.pieces[move.from.x][move.from.y];
+        board.pieces[move.from.x][move.from.y] = null;
+
+        int eval = _minimax(board, depth - 1, alpha, beta, true, aiColor);
+
+        board.pieces[move.from.x][move.from.y] =
+            board.pieces[move.to.x][move.to.y];
+        board.pieces[move.to.x][move.to.y] = backup;
+
+        minEval = eval < minEval ? eval : minEval;
+        beta = beta < eval ? beta : eval;
+        if (beta <= alpha) break; // Alpha 剪枝
+      }
+      return minEval;
+    }
+  }
+
+  /// 获取某一方阵营的所有合法走法
+  static List<Move> _getAllLegalMoves(ChessBoard board, ChessColor color) {
+    List<Move> moves = [];
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final piece = board.pieces[r][c];
+        if (piece != null && piece.color == color) {
+          final legalPoints = board.getLegalMoves(r, c);
+          for (var p in legalPoints) {
+            moves.add(Move(from: Point<int>(r, c), to: p));
+          }
+        }
+      }
+    }
+    return moves;
+  }
+}
+
+/// 描述走法的结构体
+class Move {
+  final Point<int> from;
+  final Point<int> to;
+
+  Move({required this.from, required this.to});
 }
