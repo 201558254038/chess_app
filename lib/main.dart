@@ -1,122 +1,278 @@
+// lib/main.dart
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
+import 'chess_model.dart';
+
 void main() {
-  runApp(const MyApp());
+  runApp(const XiangqiApp());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class XiangqiApp extends StatelessWidget {
+  const XiangqiApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      title: '中国象棋',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(primarySwatch: Colors.brown),
+      home: const ChessGamePage(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class ChessGamePage extends StatefulWidget {
+  const ChessGamePage({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<ChessGamePage> createState() => _ChessGamePageState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
-  }
+class _ChessGamePageState extends State<ChessGamePage> {
+  final ChessBoard _board = ChessBoard();
+  Point<int>? _selectedPoint;
+  ChessColor _currentTurn = ChessColor.red;
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    // 动态计算当前选中棋子的可落子列表
+    final List<Point<int>> legalMoves = _selectedPoint != null
+        ? _board.getLegalMoves(_selectedPoint!.x, _selectedPoint!.y)
+        : [];
+
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: Text('单机象棋 (${_currentTurn == ChessColor.red
+            ? "红方执先"
+            : "黑方思考"})'),
+        centerTitle: true,
       ),
+      backgroundColor: const Color(0xFFF5E6C8),
       body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+        child: AspectRatio(
+          aspectRatio: 9 / 10,
+          child: Container(
+            margin: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE8C39E),
+              border: Border.all(color: Colors.brown.shade800, width: 4),
+              boxShadow: const [
+                BoxShadow(blurRadius: 10, color: Colors.black26)
+              ],
             ),
-          ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return GestureDetector(
+                  onTapDown: (details) => _handleTap(details, context),
+                  child: CustomPaint(
+                    size: Size(constraints.maxWidth, constraints.maxHeight),
+                    painter: BoardPainter(
+                      board: _board,
+                      selectedPoint: _selectedPoint,
+                      legalMoves: legalMoves, // 传入可落子点列表
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
       ),
     );
   }
+
+  /// 点击棋盘交互逻辑（修复 Null 类型错误）
+  void _handleTap(TapDownDetails details, BuildContext context) {
+    final RenderBox renderBox = context.findRenderObject() as RenderBox;
+    final size = renderBox.size;
+
+    final cellWidth = size.width / 8;
+    final cellHeight = size.height / 9;
+
+    int col = (details.localPosition.dx / cellWidth).round();
+    int row = (details.localPosition.dy / cellHeight).round();
+
+    col = col.clamp(0, 8);
+    row = row.clamp(0, 9);
+
+    setState(() {
+      final clickedPiece = _board.pieces[row][col];
+
+      if (_selectedPoint == null) {
+        // 只能选中属于当前回合阵营的棋子
+        if (clickedPiece != null && clickedPiece.color == _currentTurn) {
+          _selectedPoint = Point(row, col);
+        }
+      } else {
+        final fromRow = _selectedPoint!.x;
+        final fromCol = _selectedPoint!.y;
+        final selectedPiece = _board.pieces[fromRow][fromCol];
+
+        // 防护：如果先前选中的起点棋子意外为空，重置选中状态
+        if (selectedPiece == null) {
+          _selectedPoint = null;
+          return;
+        }
+
+        if (fromRow == row && fromCol == col) {
+          // 1. 点击同一个棋子：取消选中
+          _selectedPoint = null;
+        } else
+        if (clickedPiece != null && clickedPiece.color == selectedPiece.color) {
+          // 2. 点击己方另一个棋子：安全地切换选中目标
+          _selectedPoint = Point(row, col);
+        } else {
+          // 3. 校验走法合法性并执行移动
+          bool legal = _board.isValidMove(fromRow, fromCol, row, col);
+          if (legal) {
+            _board.pieces[row][col] = selectedPiece;
+            _board.pieces[fromRow][fromCol] = null;
+            _selectedPoint = null;
+
+            // 切换回合
+            _currentTurn =
+            _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red;
+          }
+        }
+      }
+    });
+  }
 }
+
+/// 棋盘与棋子的自定义绘制器
+class BoardPainter extends CustomPainter {
+  final ChessBoard board;
+  final Point<int>? selectedPoint;
+  final List<Point<int>> legalMoves; // 存放可落子目标点
+
+  BoardPainter({
+    required this.board,
+    required this.selectedPoint,
+    required this.legalMoves,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cellWidth = size.width / 8;
+    final cellHeight = size.height / 9;
+
+    _drawGrid(canvas, size, cellWidth, cellHeight);
+    _drawPieces(canvas, cellWidth, cellHeight);
+    _drawLegalMoves(canvas, cellWidth, cellHeight); // 新增：绘制可落子提示点
+  }
+
+  /// 绘制棋盘网格与楚河汉界
+  void _drawGrid(Canvas canvas, Size size, double cw, double ch) {
+    final paint = Paint()
+      ..color = Colors.brown.shade900
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+
+    // 横线 (10条)
+    for (int i = 0; i < 10; i++) {
+      canvas.drawLine(Offset(0, i * ch), Offset(size.width, i * ch), paint);
+    }
+
+    // 竖线 (9条)
+    for (int i = 0; i < 9; i++) {
+      if (i == 0 || i == 8) {
+        canvas.drawLine(Offset(i * cw, 0), Offset(i * cw, size.height), paint);
+      } else {
+        canvas.drawLine(Offset(i * cw, 0), Offset(i * cw, 4 * ch), paint);
+        canvas.drawLine(Offset(i * cw, 5 * ch), Offset(i * cw, 9 * ch), paint);
+      }
+    }
+
+    // 九宫格斜线
+    canvas.drawLine(Offset(3 * cw, 0), Offset(5 * cw, 2 * ch), paint);
+    canvas.drawLine(Offset(5 * cw, 0), Offset(3 * cw, 2 * ch), paint);
+    canvas.drawLine(Offset(3 * cw, 7 * ch), Offset(5 * cw, 9 * ch), paint);
+    canvas.drawLine(Offset(5 * cw, 7 * ch), Offset(3 * cw, 9 * ch), paint);
+  }
+
+  /// 绘制棋子
+  void _drawPieces(Canvas canvas, double cw, double ch) {
+    final radius = cw * 0.42;
+
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final piece = board.pieces[r][c];
+        if (piece == null) continue;
+
+        final center = Offset(c * cw, r * ch);
+        final isSelected = selectedPoint?.x == r && selectedPoint?.y == c;
+
+        // 棋子背景
+        final bgPaint = Paint()
+          ..color = isSelected ? Colors.yellow.shade200 : const Color(
+              0xFFFFF2DB)
+          ..style = PaintingStyle.fill;
+
+        final borderPaint = Paint()
+          ..color = isSelected ? Colors.orange : Colors.brown.shade700
+          ..strokeWidth = isSelected ? 3.0 : 2.0
+          ..style = PaintingStyle.stroke;
+
+        canvas.drawCircle(center, radius, bgPaint);
+        canvas.drawCircle(center, radius, borderPaint);
+
+        // 棋子文字
+        final textStyle = TextStyle(
+          color: piece.color == ChessColor.red ? Colors.red.shade900 : Colors
+              .black,
+          fontSize: radius * 1.1,
+          fontWeight: FontWeight.bold,
+        );
+
+        final textPainter = TextPainter(
+          text: TextSpan(text: piece.name, style: textStyle),
+          textDirection: TextDirection.ltr,
+        )
+          ..layout();
+
+        textPainter.paint(
+          canvas,
+          center - Offset(textPainter.width / 2, textPainter.height / 2),
+        );
+      }
+    }
+  }
+
+  /// 绘制可落子位置的高亮绿点
+  void _drawLegalMoves(Canvas canvas, double cw, double ch) {
+    if (legalMoves.isEmpty) return;
+
+    for (final point in legalMoves) {
+      final center = Offset(point.y * cw, point.x * ch);
+      final targetPiece = board.pieces[point.x][point.y];
+
+      if (targetPiece == null) {
+        // 普通空位置：绘制绿色实心小圆点
+        final dotPaint = Paint()
+          ..color = Colors.green.shade600.withOpacity(0.7)
+          ..style = PaintingStyle.fill;
+        canvas.drawCircle(center, cw * 0.15, dotPaint);
+      } else {
+        // 吃子位置：绘制半透明绿色圆环高亮圈住敌方棋子
+        final circlePaint = Paint()
+          ..color = Colors.green.shade700
+          ..strokeWidth = 3.0
+          ..style = PaintingStyle.stroke;
+        canvas.drawCircle(center, cw * 0.42, circlePaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant BoardPainter oldDelegate) => true;
+}
+
+// 简单点坐标辅助类
+// class Point<T> {
+//   final T x;
+//   final T y;
+//   Point(this.x, this.y);
+// }
