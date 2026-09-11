@@ -182,7 +182,20 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
 
-    // 2. 检查当前轮到的路线是否被【绝杀/困毙】
+    // 2. 检查【将帅照面】（对面笑）：刚走完的一方导致照面，判负
+    if (_board.areKingsFacingEachOther()) {
+      ChessColor ruleBreaker = _currentTurn == ChessColor.red
+          ? ChessColor.black
+          : ChessColor.red;
+      ChessColor winner = _currentTurn;
+      _showWinnerDialog(winner,
+          reason: "将帅照面！${ruleBreaker == ChessColor.red
+              ? '红方'
+              : '黑方'}违规！");
+      return;
+    }
+
+    // 3. 检查当前轮到的路线是否被【绝杀/困毙】
     if (_board.isCheckmated(_currentTurn)) {
       ChessColor winner = _currentTurn == ChessColor.red
           ? ChessColor.black

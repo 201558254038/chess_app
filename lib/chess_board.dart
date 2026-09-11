@@ -358,12 +358,15 @@ class ChessBoard {
       // 2. 检查走完这步后，己方老将是否依然被将军（如果是双将且选择垫子，这里依然为 true）
       bool stillInCheck = isKingInCheck(movingPiece.color);
 
-      // 3. 只有走完后不再处于将军状态，才是有效走法
-      if (!stillInCheck) {
+      // 3. 检查是否导致【将帅照面】（对面笑），这也是非法走法
+      bool kingsFacing = areKingsFacingEachOther();
+
+      // 4. 只有不被将军且不构成将帅照面的走法才是有效走法
+      if (!stillInCheck && !kingsFacing) {
         safeMoves.add(target);
       }
 
-      // 4. 撤销走棋
+      // 5. 撤销走棋
       pieces[fromRow][fromCol] = movingPiece;
       pieces[target.x][target.y] = backup;
     }
@@ -385,5 +388,43 @@ class ChessBoard {
       }
     }
     return true; // 无路可走，直接绝杀/困毙
+  }
+
+  /// 检测【将帅照面】（对面笑）：两个老将在同一列且中间无任何棋子
+  bool areKingsFacingEachOther() {
+    Point<int>? redKingPos;
+    Point<int>? blackKingPos;
+
+    // 找到红方帅和黑将的位置
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = pieces[r][c];
+        if (p != null && p.type == ChessType.king) {
+          if (p.color == ChessColor.red) {
+            redKingPos = Point(r, c);
+          } else {
+            blackKingPos = Point(r, c);
+          }
+        }
+      }
+    }
+
+    // 如果任一方的老将被吃，不算照面（由其他规则处理）
+    if (redKingPos == null || blackKingPos == null) return false;
+
+    // 检查是否在同一列
+    if (redKingPos.y != blackKingPos.y) return false;
+
+    // 检查中间是否有棋子
+    int minRow = min(redKingPos.x, blackKingPos.x);
+    int maxRow = max(redKingPos.x, blackKingPos.x);
+
+    for (int r = minRow + 1; r < maxRow; r++) {
+      if (pieces[r][redKingPos.y] != null) {
+        return false; // 中间有棋子阻挡，不构成照面
+      }
+    }
+
+    return true; // 将帅照面！
   }
 }
