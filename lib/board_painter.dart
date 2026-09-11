@@ -46,8 +46,38 @@ class BoardPainter extends CustomPainter {
     final ch = metrics['ch']!;
 
     _drawGrid(canvas, size, px, py, cw, ch);
+    _drawLastMoveHighlight(canvas, px, py, cw, ch); // <--- 【新增】在此处绘制最后一步高亮
     _drawPieces(canvas, px, py, cw, ch);
     _drawLegalMoves(canvas, px, py, cw, ch);
+  }
+
+  /// 【新增方法】绘制最后一步走棋高亮（起点与终点）
+  void _drawLastMoveHighlight(Canvas canvas, double px, double py, double cw,
+      double ch) {
+    if (board.lastMove == null) return;
+
+    final radius = cw * 0.44;
+
+    final highlightPaint = Paint()
+      ..color = Colors.amber.shade400.withOpacity(0.5)
+      ..style = PaintingStyle.fill;
+
+    final borderPaint = Paint()
+      ..color = Colors.orange.shade800
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke;
+
+    // 绘制起点高亮
+    final fromCenter = Offset(
+        px + board.lastMove!.from.y * cw, py + board.lastMove!.from.x * ch);
+    canvas.drawCircle(fromCenter, radius, highlightPaint);
+    canvas.drawCircle(fromCenter, radius, borderPaint);
+
+    // 绘制终点高亮
+    final toCenter = Offset(
+        px + board.lastMove!.to.y * cw, py + board.lastMove!.to.x * ch);
+    canvas.drawCircle(toCenter, radius, highlightPaint);
+    canvas.drawCircle(toCenter, radius, borderPaint);
   }
 
   /// 绘制棋盘网格与九宫格

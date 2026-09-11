@@ -2,6 +2,7 @@
 
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'board_painter.dart';
@@ -289,10 +290,14 @@ class _ChessGamePageState extends State<ChessGamePage> {
         if (clickedPiece != null && clickedPiece.color == selectedPiece.color) {
           _selectedPoint = Point<int>(row, col);
         } else {
-          bool legal = _board.isValidMove(fromRow, fromCol, row, col);
+          // 修改点：使用安全走法判断，防止玩家在被将军时不解将
+          List<Point<int>> safeMoves = _board.getSafeLegalMoves(
+              fromRow, fromCol);
+          bool legal = safeMoves.contains(Point(row, col));
+
           if (legal) {
-            _board.pieces[row][col] = selectedPiece;
-            _board.pieces[fromRow][fromCol] = null;
+            // 修改点：使用 makeMove 记录 lastMove 坐标
+            _board.makeMove(fromRow, fromCol, row, col);
             _selectedPoint = null;
 
             _checkGameOver();
@@ -314,23 +319,25 @@ class _ChessGamePageState extends State<ChessGamePage> {
     });
   }
 
-  void _makeAIMove() {
+  // 2. 修改 AI 走棋逻辑
+  void _makeAIMove() async {
     if (_isGameOver) return;
 
-    final aiMove = ChessAI.getBestMove(
-      _board,
-      ChessColor.black,
-      difficulty: widget.difficulty,
-    );
+    // 提示界面 AI 正在思考（可选：加个 loading 状态）
+
+    // 使用 compute 将计算丢给后台后台 Isolate 执行，彻底防止 UI 线程卡死
+    final aiMove = await compute(_calculateMoveInBackground, {
+      'board': _board,
+      'aiColor': ChessColor.black,
+      'difficulty': widget.difficulty,
+    });
+
+    if (!mounted) return;
 
     if (aiMove != null) {
       setState(() {
-        final fromPiece = _board.pieces[aiMove.from.x][aiMove.from.y];
-        _board.pieces[aiMove.to.x][aiMove.to.y] = fromPiece;
-        _board.pieces[aiMove.from.x][aiMove.from.y] = null;
-
+        _board.makeMove(aiMove.from.x, aiMove.from.y, aiMove.to.x, aiMove.to.y);
         _checkGameOver();
-
         if (!_isGameOver) {
           _currentTurn = ChessColor.red;
         }
@@ -349,10 +356,39 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
+  void _undo() {
+    if (_isGameOver) return;
+
+    setState(() {
+      if (widget.isPvP) {
+        // 双人模式：撤销 1 步
+        if (_board.undoMove()) {
+          _selectedPoint = null;
+          _currentTurn =
+          (_currentTurn == ChessColor.red) ? ChessColor.black : ChessColor.red;
+        }
+      } else {
+        // 人机模式：必须撤销 2 步（AI 1步 + 玩家 1步）
+        if (_board.history.length >= 2) {
+          _board.undoMove(); // 撤销 AI 的走法
+          _board.undoMove(); // 撤销玩家的走法
+          _selectedPoint = null;
+          _currentTurn = ChessColor.red; // 重新轮到玩家（红方）
+        } else
+        if (_board.history.length == 1 && _currentTurn == ChessColor.black) {
+          // 如果玩家刚走完，AI还没走出来（或正在思考中），撤销玩家 1 步
+          _board.undoMove();
+          _selectedPoint = null;
+          _currentTurn = ChessColor.red;
+        }
+      }
+    });
+  }
   @override
   Widget build(BuildContext context) {
+    // 修改点：选棋时提示安全走法，过滤非法应将
     final List<Point<int>> legalMoves = _selectedPoint != null
-        ? _board.getLegalMoves(_selectedPoint!.x, _selectedPoint!.y)
+        ? _board.getSafeLegalMoves(_selectedPoint!.x, _selectedPoint!.y)
         : [];
 
     final String modeTitle = widget.isPvP
@@ -370,8 +406,18 @@ class _ChessGamePageState extends State<ChessGamePage> {
             tooltip: '重新开始',
             onPressed: _resetGame,
           ),
+          ElevatedButton.icon(
+            onPressed: _board.history.isEmpty ? null : _undo,
+            icon: const Icon(Icons.undo),
+            label: const Text('悔棋'),
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            ),
+          )
         ],
+
       ),
+
       backgroundColor: const Color(0xFFF5E6C8),
       body: Center(
         child: AspectRatio(
@@ -405,5 +451,14 @@ class _ChessGamePageState extends State<ChessGamePage> {
         ),
       ),
     );
+  }
+
+// 必须放在类外部（顶级函数），供 compute 调用
+  Move? _calculateMoveInBackground(Map<String, dynamic> params) {
+    final board = params['board'] as ChessBoard;
+    final aiColor = params['aiColor'] as ChessColor;
+    final difficulty = params['difficulty'] as AIDifficulty;
+
+    return ChessAI.getBestMove(board, aiColor, difficulty: difficulty);
   }
 }

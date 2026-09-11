@@ -2,13 +2,23 @@ import 'dart:math';
 
 import 'chess_model.dart';
 
+/// 用于记录历史步骤的结构体
+class MoveRecord {
+  final Move move;
+  final ChessPiece? eatenPiece;
+
+  MoveRecord({required this.move, this.eatenPiece});
+}
 /// 棋盘数据与走法规则类（10行9列）
 class ChessBoard {
-  final List<List<ChessPiece?>> pieces = List.generate(
-    10,
-    (_) => List.filled(9, null),
-  );
+  List<List<ChessPiece?>> pieces = List.generate(
+      10, (_) => List.filled(9, null));
 
+// 记录最后一步走棋的起点与终点
+  Move? lastMove;
+
+  // 【新增】保存历史移动记录栈
+  final List<MoveRecord> history = [];
   ChessBoard() {
     initBoard();
   }
@@ -243,6 +253,49 @@ class ChessBoard {
     return false;
   }
 
+
+  /// 修改 makeMove 方法，记录历史
+  void makeMove(int fromRow, int fromCol, int toRow, int toCol) {
+    final fromPiece = pieces[fromRow][fromCol];
+    final targetPiece = pieces[toRow][toCol];
+
+    if (fromPiece == null) return;
+
+    // 保存移动记录
+    final move = Move(
+      from: Point<int>(fromRow, fromCol),
+      to: Point<int>(toRow, toCol),
+    );
+    history.add(MoveRecord(move: move, eatenPiece: targetPiece));
+
+    // 执行棋盘变动
+    pieces[toRow][toCol] = fromPiece;
+    pieces[fromRow][fromCol] = null;
+    lastMove = move;
+  }
+
+  /// 【新增】单步撤销逻辑
+  bool undoMove() {
+    if (history.isEmpty) return false;
+
+    final lastRecord = history.removeLast();
+    final move = lastRecord.move;
+
+    // 1. 将棋子移回原位
+    pieces[move.from.x][move.from.y] = pieces[move.to.x][move.to.y];
+
+    // 2. 恢复被吃掉的棋子
+    pieces[move.to.x][move.to.y] = lastRecord.eatenPiece;
+
+    // 3. 更新上一步高亮显示
+    if (history.isNotEmpty) {
+      lastMove = history.last.move;
+    } else {
+      lastMove = null;
+    }
+
+    return true;
+  }
   /// 重置棋局
   void reset() {
     for (int r = 0; r < 10; r++) {
@@ -251,6 +304,7 @@ class ChessBoard {
       }
     }
     initBoard();
+    lastMove = null;
   }
 
   // 在 ChessBoard 类中追加以下方法：
