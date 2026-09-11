@@ -252,4 +252,84 @@ class ChessBoard {
     }
     initBoard();
   }
+
+  // 在 ChessBoard 类中追加以下方法：
+
+  /// 检查 color 方的帅/将当前是否处于被将军状态
+  bool isKingInCheck(ChessColor color) {
+    Point<int>? kingPos;
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = pieces[r][c];
+        if (p != null && p.type == ChessType.king && p.color == color) {
+          kingPos = Point(r, c);
+          break;
+        }
+      }
+    }
+
+    if (kingPos == null) return false;
+
+    ChessColor enemyColor = color == ChessColor.red
+        ? ChessColor.black
+        : ChessColor.red;
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final enemyPiece = pieces[r][c];
+        if (enemyPiece != null && enemyPiece.color == enemyColor) {
+          if (isValidMove(r, c, kingPos.x, kingPos.y)) {
+            return true; // 只要敌方有任意棋子能打到将/帅，即为将军
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /// 获取某个棋子所有【绝对安全/合法】的走法（模拟走棋后不能处于被将军状态）
+  List<Point<int>> getSafeLegalMoves(int fromRow, int fromCol) {
+    List<Point<int>> rawMoves = getLegalMoves(fromRow, fromCol);
+    List<Point<int>> safeMoves = [];
+    final movingPiece = pieces[fromRow][fromCol];
+
+    if (movingPiece == null) return safeMoves;
+
+    for (var target in rawMoves) {
+      // 1. 模拟走棋
+      final backup = pieces[target.x][target.y];
+      pieces[target.x][target.y] = movingPiece;
+      pieces[fromRow][fromCol] = null;
+
+      // 2. 检查走完这步后，己方老将是否依然被将军（如果是双将且选择垫子，这里依然为 true）
+      bool stillInCheck = isKingInCheck(movingPiece.color);
+
+      // 3. 只有走完后不再处于将军状态，才是有效走法
+      if (!stillInCheck) {
+        safeMoves.add(target);
+      }
+
+      // 4. 撤销走棋
+      pieces[fromRow][fromCol] = movingPiece;
+      pieces[target.x][target.y] = backup;
+    }
+
+    return safeMoves;
+  }
+
+  /// 检查某一方是否已经被【绝杀/困毙】（没有任何合法应将走法）
+  bool isCheckmated(ChessColor color) {
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final piece = pieces[r][c];
+        if (piece != null && piece.color == color) {
+          final moves = getSafeLegalMoves(r, c);
+          if (moves.isNotEmpty) {
+            return false; // 只要还有哪怕一步能解将的走法，就没被绝杀
+          }
+        }
+      }
+    }
+    return true; // 无路可走，直接绝杀/困毙
+  }
 }

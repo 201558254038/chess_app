@@ -17,42 +17,93 @@ class BoardPainter extends CustomPainter {
     required this.legalMoves,
   });
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cellWidth = size.width / 8;
-    final cellHeight = size.height / 9;
+  /// 计算棋盘网格尺寸与绘制偏移量
+  static Map<String, double> getBoardMetrics(Size size) {
+    // 预留半个格子的宽度作为外围边距，确保边缘棋子完整显示在画布内
+    double paddingX = size.width / 10;
+    double paddingY = size.height / 11;
 
-    _drawGrid(canvas, size, cellWidth, cellHeight);
-    _drawPieces(canvas, cellWidth, cellHeight);
-    _drawLegalMoves(canvas, cellWidth, cellHeight);
+    double boardWidth = size.width - paddingX * 2;
+    double boardHeight = size.height - paddingY * 2;
+
+    double cw = boardWidth / 8;
+    double ch = boardHeight / 9;
+
+    return {
+      'paddingX': paddingX,
+      'paddingY': paddingY,
+      'cw': cw,
+      'ch': ch,
+    };
   }
 
-  void _drawGrid(Canvas canvas, Size size, double cw, double ch) {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final metrics = getBoardMetrics(size);
+    final px = metrics['paddingX']!;
+    final py = metrics['paddingY']!;
+    final cw = metrics['cw']!;
+    final ch = metrics['ch']!;
+
+    _drawGrid(canvas, size, px, py, cw, ch);
+    _drawPieces(canvas, px, py, cw, ch);
+    _drawLegalMoves(canvas, px, py, cw, ch);
+  }
+
+  /// 绘制棋盘网格与九宫格
+  void _drawGrid(Canvas canvas, Size size, double px, double py, double cw,
+      double ch) {
     final paint = Paint()
       ..color = Colors.brown.shade900
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
 
+    // 横线 (10条)
     for (int i = 0; i < 10; i++) {
-      canvas.drawLine(Offset(0, i * ch), Offset(size.width, i * ch), paint);
+      canvas.drawLine(
+        Offset(px, py + i * ch),
+        Offset(px + 8 * cw, py + i * ch),
+        paint,
+      );
     }
 
+    // 竖线 (9条)
     for (int i = 0; i < 9; i++) {
       if (i == 0 || i == 8) {
-        canvas.drawLine(Offset(i * cw, 0), Offset(i * cw, size.height), paint);
+        canvas.drawLine(
+          Offset(px + i * cw, py),
+          Offset(px + i * cw, py + 9 * ch),
+          paint,
+        );
       } else {
-        canvas.drawLine(Offset(i * cw, 0), Offset(i * cw, 4 * ch), paint);
-        canvas.drawLine(Offset(i * cw, 5 * ch), Offset(i * cw, 9 * ch), paint);
+        canvas.drawLine(
+          Offset(px + i * cw, py),
+          Offset(px + i * cw, py + 4 * ch),
+          paint,
+        );
+        canvas.drawLine(
+          Offset(px + i * cw, py + 5 * ch),
+          Offset(px + i * cw, py + 9 * ch),
+          paint,
+        );
       }
     }
 
-    canvas.drawLine(Offset(3 * cw, 0), Offset(5 * cw, 2 * ch), paint);
-    canvas.drawLine(Offset(5 * cw, 0), Offset(3 * cw, 2 * ch), paint);
-    canvas.drawLine(Offset(3 * cw, 7 * ch), Offset(5 * cw, 9 * ch), paint);
-    canvas.drawLine(Offset(5 * cw, 7 * ch), Offset(3 * cw, 9 * ch), paint);
+    // 九宫格斜线
+    canvas.drawLine(
+        Offset(px + 3 * cw, py), Offset(px + 5 * cw, py + 2 * ch), paint);
+    canvas.drawLine(
+        Offset(px + 5 * cw, py), Offset(px + 3 * cw, py + 2 * ch), paint);
+    canvas.drawLine(
+        Offset(px + 3 * cw, py + 7 * ch), Offset(px + 5 * cw, py + 9 * ch),
+        paint);
+    canvas.drawLine(
+        Offset(px + 5 * cw, py + 7 * ch), Offset(px + 3 * cw, py + 9 * ch),
+        paint);
   }
 
-  void _drawPieces(Canvas canvas, double cw, double ch) {
+  /// 绘制棋子
+  void _drawPieces(Canvas canvas, double px, double py, double cw, double ch) {
     final radius = cw * 0.42;
 
     for (int r = 0; r < 10; r++) {
@@ -60,13 +111,12 @@ class BoardPainter extends CustomPainter {
         final piece = board.pieces[r][c];
         if (piece == null) continue;
 
-        final center = Offset(c * cw, r * ch);
+        final center = Offset(px + c * cw, py + r * ch);
         final isSelected = selectedPoint?.x == r && selectedPoint?.y == c;
 
         final bgPaint = Paint()
-          ..color = isSelected
-              ? Colors.yellow.shade200
-              : const Color(0xFFFFF2DB)
+          ..color = isSelected ? Colors.yellow.shade200 : const Color(
+              0xFFFFF2DB)
           ..style = PaintingStyle.fill;
 
         final borderPaint = Paint()
@@ -78,9 +128,8 @@ class BoardPainter extends CustomPainter {
         canvas.drawCircle(center, radius, borderPaint);
 
         final textStyle = TextStyle(
-          color: piece.color == ChessColor.red
-              ? Colors.red.shade900
-              : Colors.black,
+          color: piece.color == ChessColor.red ? Colors.red.shade900 : Colors
+              .black,
           fontSize: radius * 1.1,
           fontWeight: FontWeight.bold,
         );
@@ -98,11 +147,13 @@ class BoardPainter extends CustomPainter {
     }
   }
 
-  void _drawLegalMoves(Canvas canvas, double cw, double ch) {
+  /// 绘制可落子点提示
+  void _drawLegalMoves(Canvas canvas, double px, double py, double cw,
+      double ch) {
     if (legalMoves.isEmpty) return;
 
     for (final point in legalMoves) {
-      final center = Offset(point.y * cw, point.x * ch);
+      final center = Offset(px + point.y * cw, py + point.x * ch);
       final targetPiece = board.pieces[point.x][point.y];
 
       if (targetPiece == null) {
