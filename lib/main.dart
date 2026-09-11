@@ -2,7 +2,6 @@
 
 import 'dart:math';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'board_painter.dart';
@@ -300,13 +299,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
             _board.makeMove(fromRow, fromCol, row, col);
             _selectedPoint = null;
 
+            _currentTurn =
+            _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red;
+
             _checkGameOver();
 
             if (!_isGameOver) {
-              _currentTurn =
-              _currentTurn == ChessColor.red ? ChessColor.black : ChessColor
-                  .red;
-
               if (!widget.isPvP && _currentTurn == ChessColor.black) {
                 Future.delayed(const Duration(milliseconds: 300), () {
                   _makeAIMove();
@@ -323,24 +321,19 @@ class _ChessGamePageState extends State<ChessGamePage> {
   void _makeAIMove() async {
     if (_isGameOver) return;
 
-    // 提示界面 AI 正在思考（可选：加个 loading 状态）
-
-    // 使用 compute 将计算丢给后台后台 Isolate 执行，彻底防止 UI 线程卡死
-    final aiMove = await compute(_calculateMoveInBackground, {
-      'board': _board,
-      'aiColor': ChessColor.black,
-      'difficulty': widget.difficulty,
-    });
+    // 直接在主线程调用 AI（避免 Isolate 序列化问题）
+    // 象棋 AI 计算量较小（深度2-3），现代设备不会卡顿
+    final aiMove = ChessAI.getBestMove(
+        _board, ChessColor.black, difficulty: widget.difficulty);
 
     if (!mounted) return;
 
     if (aiMove != null) {
       setState(() {
         _board.makeMove(aiMove.from.x, aiMove.from.y, aiMove.to.x, aiMove.to.y);
+        _currentTurn = ChessColor.red;
+
         _checkGameOver();
-        if (!_isGameOver) {
-          _currentTurn = ChessColor.red;
-        }
       });
     }
   }
@@ -395,10 +388,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
         ? '人人对战'
         : '人机对战 (${_getDifficultyText()})';
     final String turnTitle = _currentTurn == ChessColor.red ? '红方' : '黑方';
+    final Color turnColor = _currentTurn == ChessColor.red ? Colors.red : Colors
+        .black;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('$modeTitle - $turnTitle回合'),
+        title: const Text('中国象棋'),
         centerTitle: true,
         actions: [
           IconButton(
@@ -415,50 +410,108 @@ class _ChessGamePageState extends State<ChessGamePage> {
             ),
           )
         ],
-
       ),
 
       backgroundColor: const Color(0xFFF5E6C8),
-      body: Center(
-        child: AspectRatio(
-          aspectRatio: 9 / 10,
-          child: Container(
-            margin: const EdgeInsets.all(16),
-            padding: const EdgeInsets.all(12),
+      body: Column(
+        children: [
+          // 游戏信息栏（显示模式和当前回合）
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
             decoration: BoxDecoration(
-              color: const Color(0xFFE8C39E),
-              border: Border.all(color: Colors.brown.shade800, width: 4),
-              boxShadow: const [
-                BoxShadow(blurRadius: 10, color: Colors.black26)
-              ],
+              color: Colors.brown.shade100,
+              border: Border(
+                bottom: BorderSide(color: Colors.brown.shade300, width: 1),
+              ),
             ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                return GestureDetector(
-                  onTapDown: (details) => _handleTap(details, context),
-                  child: CustomPaint(
-                    size: Size(constraints.maxWidth, constraints.maxHeight),
-                    painter: BoardPainter(
-                      board: _board,
-                      selectedPoint: _selectedPoint,
-                      legalMoves: legalMoves,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                // 左侧：游戏模式
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    modeTitle,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.brown.shade800,
                     ),
                   ),
-                );
-              },
+                ),
+                // 分隔线
+                Container(
+                  width: 1,
+                  height: 20,
+                  color: Colors.brown.shade400,
+                ),
+                // 右侧：当前回合
+                Expanded(
+                  flex: 2,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.circle,
+                        color: turnColor,
+                        size: 16,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '$turnTitle回合',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: turnColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
+
+          // 棋盘区域
+          Expanded(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: 9 / 10,
+                child: Container(
+                  margin: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8C39E),
+                    border: Border.all(color: Colors.brown.shade800, width: 4),
+                    boxShadow: const [
+                      BoxShadow(blurRadius: 10, color: Colors.black26)
+                    ],
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      return GestureDetector(
+                        onTapDown: (details) => _handleTap(details, context),
+                        child: CustomPaint(
+                          size: Size(
+                              constraints.maxWidth, constraints.maxHeight),
+                          painter: BoardPainter(
+                            board: _board,
+                            selectedPoint: _selectedPoint,
+                            legalMoves: legalMoves,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-// 必须放在类外部（顶级函数），供 compute 调用
-  Move? _calculateMoveInBackground(Map<String, dynamic> params) {
-    final board = params['board'] as ChessBoard;
-    final aiColor = params['aiColor'] as ChessColor;
-    final difficulty = params['difficulty'] as AIDifficulty;
-
-    return ChessAI.getBestMove(board, aiColor, difficulty: difficulty);
-  }
 }
