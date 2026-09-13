@@ -46,9 +46,12 @@ class BoardPainter extends CustomPainter {
     final ch = metrics['ch']!;
 
     _drawGrid(canvas, size, px, py, cw, ch);
-    _drawLastMoveHighlight(canvas, px, py, cw, ch); // <--- 【新增】在此处绘制最后一步高亮
+    _drawLastMoveHighlight(canvas, px, py, cw, ch);
     _drawPieces(canvas, px, py, cw, ch);
     _drawLegalMoves(canvas, px, py, cw, ch);
+    if (board.isDarkMode) {
+      _drawEatenPieces(canvas, size, px, py, cw, ch);
+    }
   }
 
   /// 【新增方法】绘制最后一步走棋高亮（起点与终点）
@@ -143,38 +146,85 @@ class BoardPainter extends CustomPainter {
 
         final center = Offset(px + c * cw, py + r * ch);
         final isSelected = selectedPoint?.x == r && selectedPoint?.y == c;
+        final isRevealed = piece.revealed;
 
-        final bgPaint = Paint()
-          ..color = isSelected ? Colors.yellow.shade200 : const Color(
-              0xFFFFF2DB)
-          ..style = PaintingStyle.fill;
-
-        final borderPaint = Paint()
-          ..color = isSelected ? Colors.orange : Colors.brown.shade700
-          ..strokeWidth = isSelected ? 3.0 : 2.0
-          ..style = PaintingStyle.stroke;
-
-        canvas.drawCircle(center, radius, bgPaint);
-        canvas.drawCircle(center, radius, borderPaint);
-
-        final textStyle = TextStyle(
-          color: piece.color == ChessColor.red ? Colors.red.shade900 : Colors
-              .black,
-          fontSize: radius * 1.1,
-          fontWeight: FontWeight.bold,
-        );
-
-        final textPainter = TextPainter(
-          text: TextSpan(text: piece.name, style: textStyle),
-          textDirection: TextDirection.ltr,
-        )..layout();
-
-        textPainter.paint(
-          canvas,
-          center - Offset(textPainter.width / 2, textPainter.height / 2),
-        );
+        if (!isRevealed) {
+          _drawDarkPiece(canvas, center, radius, isSelected, piece, r);
+        } else {
+          _drawRevealedPiece(canvas, center, radius, isSelected, piece);
+        }
       }
     }
+  }
+
+  /// 绘制暗子（背面）
+  void _drawDarkPiece(Canvas canvas, Offset center, double radius,
+      bool isSelected, ChessPiece piece, int row) {
+    final bgColor = piece.getEffectiveColor(board.mode, row) == ChessColor.red
+        ? Colors.red.shade900.withOpacity(0.55)
+        : Colors.grey.shade800.withOpacity(0.55);
+
+    final bgPaint = Paint()
+      ..color = isSelected ? Colors.yellow.shade200 : bgColor
+      ..style = PaintingStyle.fill;
+
+    final borderPaint = Paint()
+      ..color = isSelected ? Colors.orange : Colors.brown.shade700
+      ..strokeWidth = isSelected ? 3.0 : 2.0
+      ..style = PaintingStyle.stroke;
+
+    canvas.drawCircle(center, radius, bgPaint);
+    canvas.drawCircle(center, radius, borderPaint);
+
+    final qMarkStyle = TextStyle(
+      color: Colors.white.withOpacity(0.8),
+      fontSize: radius * 1.1,
+      fontWeight: FontWeight.bold,
+    );
+
+    final qMarkPainter = TextPainter(
+      text: TextSpan(text: '?', style: qMarkStyle),
+      textDirection: TextDirection.ltr,
+    )
+      ..layout();
+
+    qMarkPainter.paint(
+      canvas,
+      center - Offset(qMarkPainter.width / 2, qMarkPainter.height / 2),
+    );
+  }
+
+  /// 绘制明子
+  void _drawRevealedPiece(Canvas canvas, Offset center, double radius,
+      bool isSelected, ChessPiece piece) {
+    final bgPaint = Paint()
+      ..color = isSelected ? Colors.yellow.shade200 : const Color(0xFFFFF2DB)
+      ..style = PaintingStyle.fill;
+
+    final borderPaint = Paint()
+      ..color = isSelected ? Colors.orange : Colors.brown.shade700
+      ..strokeWidth = isSelected ? 3.0 : 2.0
+      ..style = PaintingStyle.stroke;
+
+    canvas.drawCircle(center, radius, bgPaint);
+    canvas.drawCircle(center, radius, borderPaint);
+
+    final textStyle = TextStyle(
+      color: piece.color == ChessColor.red ? Colors.red.shade900 : Colors.black,
+      fontSize: radius * 1.1,
+      fontWeight: FontWeight.bold,
+    );
+
+    final textPainter = TextPainter(
+      text: TextSpan(text: piece.name, style: textStyle),
+      textDirection: TextDirection.ltr,
+    )
+      ..layout();
+
+    textPainter.paint(
+      canvas,
+      center - Offset(textPainter.width / 2, textPainter.height / 2),
+    );
   }
 
   /// 绘制可落子点提示
@@ -203,4 +253,59 @@ class BoardPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant BoardPainter oldDelegate) => true;
+
+  void _drawEatenPieces(Canvas canvas, Size size, double px, double py,
+      double cw, double ch) {
+    if (board.eatenRedPieces.isEmpty && board.eatenBlackPieces.isEmpty) return;
+
+    final smallRadius = cw * 0.32;
+    final startY = py;
+    final spacing = smallRadius * 2.4;
+    final leftX = px * 0.55;
+    final rightX = px + 8 * cw + px * 0.45;
+
+    for (int i = 0; i < board.eatenRedPieces.length; i++) {
+      final piece = board.eatenRedPieces[i];
+      final center = Offset(leftX, startY + i * spacing);
+      _drawSingleEatenPiece(canvas, center, smallRadius, piece);
+    }
+
+    for (int i = 0; i < board.eatenBlackPieces.length; i++) {
+      final piece = board.eatenBlackPieces[i];
+      final center = Offset(rightX, startY + i * spacing);
+      _drawSingleEatenPiece(canvas, center, smallRadius, piece);
+    }
+  }
+
+  void _drawSingleEatenPiece(Canvas canvas, Offset center, double radius,
+      ChessPiece piece) {
+    final bgPaint = Paint()
+      ..color = const Color(0xFFFFF2DB)
+      ..style = PaintingStyle.fill;
+
+    final borderPaint = Paint()
+      ..color = Colors.brown.shade600
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+
+    canvas.drawCircle(center, radius, bgPaint);
+    canvas.drawCircle(center, radius, borderPaint);
+
+    final textStyle = TextStyle(
+      color: piece.color == ChessColor.red ? Colors.red.shade900 : Colors.black,
+      fontSize: radius * 1.1,
+      fontWeight: FontWeight.bold,
+    );
+
+    final textPainter = TextPainter(
+      text: TextSpan(text: piece.name, style: textStyle),
+      textDirection: TextDirection.ltr,
+    )
+      ..layout();
+
+    textPainter.paint(
+      canvas,
+      center - Offset(textPainter.width / 2, textPainter.height / 2),
+    );
+  }
 }

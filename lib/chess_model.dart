@@ -1,5 +1,8 @@
 import 'dart:math';
 
+/// 游戏模式
+enum GameMode { normal, dark }
+
 /// 棋子阵营
 enum ChessColor { red, black }
 
@@ -16,13 +19,21 @@ enum ChessType {
 
 /// 棋子对象
 class ChessPiece {
-  final ChessType type;
-  final ChessColor color;
+  final ChessType type; // 真实类型
+  final ChessColor color; // 真实阵营
+  ChessType positionType; // 暗棋模式下该位置原本的类型（决定暗子走法）
+  bool revealed; // 是否已翻面
 
-  const ChessPiece({required this.type, required this.color});
+  ChessPiece({
+    required this.type,
+    required this.color,
+    ChessType? positionType,
+    this.revealed = true,
+  }) : positionType = positionType ?? type;
 
   /// 获取棋子显示的文本
   String get name {
+    if (!revealed) return '';
     switch (type) {
       case ChessType.king:
         return color == ChessColor.red ? '帥' : '將';
@@ -39,6 +50,20 @@ class ChessPiece {
       case ChessType.pawn:
         return color == ChessColor.red ? '兵' : '卒';
     }
+  }
+
+  /// 获取棋子当前生效的类型（暗棋模式下暗子使用 positionType，明子/普通模式使用 type）
+  ChessType getEffectiveType(GameMode mode) {
+    if (mode == GameMode.dark && !revealed) return positionType;
+    return type;
+  }
+
+  /// 获取棋子当前归属（暗棋模式下暗子按位置半场归属）
+  ChessColor getEffectiveColor(GameMode mode, int row) {
+    if (mode == GameMode.dark && !revealed) {
+      return row <= 4 ? ChessColor.black : ChessColor.red;
+    }
+    return color;
   }
 }
 

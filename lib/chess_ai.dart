@@ -246,30 +246,6 @@ class ChessAI {
     }
   }
 
-  /// 过滤出有价值的吃子（不搜吃小卒这种无意义分支）
-  static List<Move> _getOnlyCaptureMoves(ChessBoard board, ChessColor color) {
-    List<Move> captures = [];
-    for (int r = 0; r < 10; r++) {
-      for (int c = 0; c < 9; c++) {
-        final piece = board.pieces[r][c];
-        if (piece != null && piece.color == color) {
-          final points = board.getLegalMoves(r, c);
-          for (var p in points) {
-            final targetPiece = board.pieces[p.x][p.y];
-            // 只搜索吃大棋子（车马炮士象将），忽略吃兵/卒，大幅剪枝
-            if (targetPiece != null &&
-                targetPiece.color != color &&
-                targetPiece.type != ChessType.pawn) {
-              captures.add(Move(from: Point<int>(r, c), to: p));
-            }
-          }
-        }
-      }
-    }
-    return captures;
-  }
-
-
   static void _sortMoves(ChessBoard board, List<Move> moves) {
     moves.sort((a, b) {
       final targetA = board.pieces[a.to.x][a.to.y];
@@ -280,6 +256,18 @@ class ChessAI {
     });
   }
 
+  static ChessType _getEvalType(ChessBoard board, ChessPiece piece) {
+    if (board.isDarkMode && !piece.revealed) return piece.positionType;
+    return piece.type;
+  }
+
+  static ChessColor _getEvalColor(ChessBoard board, ChessPiece piece, int row) {
+    if (board.isDarkMode && !piece.revealed) {
+      return row <= 4 ? ChessColor.black : ChessColor.red;
+    }
+    return piece.color;
+  }
+
   static int evaluateBoard(ChessBoard board, ChessColor aiColor) {
     int score = 0;
 
@@ -288,22 +276,25 @@ class ChessAI {
         final piece = board.pieces[r][c];
         if (piece == null) continue;
 
-        int baseVal = pieceBaseValues[piece.type] ?? 0;
-        int posVal = 0;
-        int evalRow = piece.color == ChessColor.black ? r : (9 - r);
+        ChessType evalType = _getEvalType(board, piece);
+        ChessColor evalColor = _getEvalColor(board, piece, r);
 
-        if (piece.type == ChessType.pawn) {
+        int baseVal = pieceBaseValues[evalType] ?? 0;
+        int posVal = 0;
+        int evalRow = evalColor == ChessColor.black ? r : (9 - r);
+
+        if (evalType == ChessType.pawn) {
           posVal = pawnPST[evalRow][c];
-        } else if (piece.type == ChessType.knight) {
+        } else if (evalType == ChessType.knight) {
           posVal = knightPST[evalRow][c];
-        } else if (piece.type == ChessType.rook) {
+        } else if (evalType == ChessType.rook) {
           if (c == 4) posVal += 20;
           if (evalRow == 4 || evalRow == 5) posVal += 30;
         }
 
         int totalVal = baseVal + posVal;
 
-        if (piece.color == aiColor) {
+        if (evalColor == aiColor) {
           score += totalVal;
         } else {
           score -= totalVal;
@@ -318,14 +309,45 @@ class ChessAI {
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         final piece = board.pieces[r][c];
-        if (piece != null && piece.color == color) {
-          final legalPoints = board.getSafeLegalMoves(r, c);
-          for (var p in legalPoints) {
-            moves.add(Move(from: Point<int>(r, c), to: p));
-          }
+        if (piece == null) continue;
+        if (board.isDarkMode) {
+          if (piece.getEffectiveColor(board.mode, r) != color) continue;
+        } else {
+          if (piece.color != color) continue;
+        }
+        final legalPoints = board.getSafeLegalMoves(r, c);
+        for (var p in legalPoints) {
+          moves.add(Move(from: Point<int>(r, c), to: p));
         }
       }
     }
     return moves;
+  }
+
+  static List<Move> _getOnlyCaptureMoves(ChessBoard board, ChessColor color) {
+    List<Move> captures = [];
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final piece = board.pieces[r][c];
+        if (piece == null) continue;
+        ChessColor pieceEffColor = board.isDarkMode
+            ? piece.getEffectiveColor(board.mode, r)
+            : piece.color;
+        if (pieceEffColor != color) continue;
+        final points = board.getLegalMoves(r, c);
+        for (var p in points) {
+          final targetPiece = board.pieces[p.x][p.y];
+          if (targetPiece == null) continue;
+          ChessColor targetEffColor = board.isDarkMode
+              ? targetPiece.getEffectiveColor(board.mode, p.x)
+              : targetPiece.color;
+          if (targetEffColor != pieceEffColor &&
+              targetPiece.type != ChessType.pawn) {
+            captures.add(Move(from: Point<int>(r, c), to: p));
+          }
+        }
+      }
+    }
+    return captures;
   }
 }
