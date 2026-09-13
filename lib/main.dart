@@ -404,8 +404,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
     return Point<int>(row, col);
   }
 
-  /// 暗棋模式：双击选中/切换己方棋子
-  void _handleDoubleTapDown(TapDownDetails details, BuildContext context) {
+  /// 暗棋模式：统一单击处理
+  void _handleDarkTap(TapDownDetails details, BuildContext context) {
     if (_isGameOver || (!widget.isPvP && _currentTurn == ChessColor.black))
       return;
 
@@ -413,70 +413,60 @@ class _ChessGamePageState extends State<ChessGamePage> {
     final pos = _parseBoardPosition(details.localPosition, renderBox.size);
     if (pos == null) return;
 
-    final clickedPiece = _board.pieces[pos.x][pos.y];
+    final row = pos.x;
+    final col = pos.y;
+
     setState(() {
-      if (clickedPiece == null) {
+      final clickedPiece = _board.pieces[row][col];
+
+      // 未选中任何棋子
+      if (_selectedPoint == null) {
+        if (clickedPiece != null) {
+          ChessColor effColor = clickedPiece.getEffectiveColor(
+              _board.mode, row);
+          if (effColor == _currentTurn) {
+            _selectedPoint = Point<int>(row, col);
+          }
+        }
+        return;
+      }
+
+      final fromRow = _selectedPoint!.x;
+      final fromCol = _selectedPoint!.y;
+      final selectedPiece = _board.pieces[fromRow][fromCol];
+      if (selectedPiece == null) {
         _selectedPoint = null;
         return;
       }
-      ChessColor effColor = clickedPiece.getEffectiveColor(_board.mode, pos.x);
-      if (effColor != _currentTurn) {
-        _selectedPoint = null;
-        return;
-      }
-      if (_selectedPoint != null && _selectedPoint!.x == pos.x &&
-          _selectedPoint!.y == pos.y) {
-        _selectedPoint = null;
-      } else {
-        _selectedPoint = Point<int>(pos.x, pos.y);
-      }
-    });
-  }
 
-  /// 暗棋模式：单击走子/吃子
-  void _handleTapUp(TapUpDetails details, BuildContext context) {
-    if (_isGameOver || (!widget.isPvP && _currentTurn == ChessColor.black))
-      return;
-    if (_selectedPoint == null) return;
+      List<Point<int>> legalMoves = _board.getSafeLegalMoves(fromRow, fromCol);
+      final targetPoint = Point(row, col);
 
-    final renderBox = context.findRenderObject() as RenderBox;
-    final pos = _parseBoardPosition(details.localPosition, renderBox.size);
-    if (pos == null) return;
-
-    final fromRow = _selectedPoint!.x;
-    final fromCol = _selectedPoint!.y;
-
-    if (fromRow == pos.x && fromCol == pos.y) {
-      setState(() => _selectedPoint = null);
-      return;
-    }
-
-    final selectedPiece = _board.pieces[fromRow][fromCol];
-    if (selectedPiece == null) return;
-
-    final clickedPiece = _board.pieces[pos.x][pos.y];
-    if (clickedPiece != null) {
-      ChessColor clickedEffColor = clickedPiece.getEffectiveColor(
-          _board.mode, pos.x);
-      ChessColor selectedEffColor = selectedPiece.getEffectiveColor(
-          _board.mode, fromRow);
-      if (clickedPiece.revealed && clickedEffColor == selectedEffColor) {
-        return;
-      }
-    }
-
-    List<Point<int>> safeMoves = _board.getSafeLegalMoves(fromRow, fromCol);
-    if (safeMoves.contains(Point(pos.x, pos.y))) {
-      setState(() {
-        _board.makeMove(fromRow, fromCol, pos.x, pos.y);
+      // 规则2：在合法走法路径内 → 走子/吃子
+      if (legalMoves.contains(targetPoint)) {
+        _board.makeMove(fromRow, fromCol, row, col);
         _selectedPoint = null;
         _currentTurn =
         _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red;
-      });
-      _checkGameOver();
-      if (!_isGameOver && !widget.isPvP && _currentTurn == ChessColor.black) {
-        Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
+        _checkGameOver();
+        return;
       }
+
+      // 规则4：己方另一颗可走棋子（明棋或暗子）→ 切换选中
+      if (clickedPiece != null) {
+        ChessColor effColor = clickedPiece.getEffectiveColor(_board.mode, row);
+        if (effColor == _currentTurn) {
+          _selectedPoint = Point<int>(row, col);
+          return;
+        }
+      }
+
+      // 规则5：不可达的空白或敌方棋子 → 取消选中
+      _selectedPoint = null;
+    });
+
+    if (!_isGameOver && !widget.isPvP && _currentTurn == ChessColor.black) {
+      Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
     }
   }
 
@@ -741,24 +731,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
                   ),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      return _board.isDarkMode
-                          ? GestureDetector(
-                        onTapUp: (details) => _handleTapUp(details, context),
-                        onDoubleTapDown: (details) =>
-                            _handleDoubleTapDown(details, context),
-                        child: CustomPaint(
-                          size: Size(
-                              constraints.maxWidth, constraints.maxHeight),
-                          painter: BoardPainter(
-                            board: _board,
-                            selectedPoint: _selectedPoint,
-                            legalMoves: legalMoves,
-                          ),
-                        ),
-                      )
-                          : GestureDetector(
+                      return GestureDetector(
                         onTapDown: (details) =>
-                            _handleTap(details, context),
+                        _board.isDarkMode
+                            ? _handleDarkTap(details, context)
+                            : _handleTap(details, context),
                         child: CustomPaint(
                           size: Size(
                               constraints.maxWidth, constraints.maxHeight),
