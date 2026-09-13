@@ -7,8 +7,14 @@ class MoveRecord {
   final Move move;
   final ChessPiece? eatenPiece;
   final bool wasRevealed;
+  final bool? wasTargetRevealed;
 
-  MoveRecord({required this.move, this.eatenPiece, this.wasRevealed = true});
+  MoveRecord({
+    required this.move,
+    this.eatenPiece,
+    this.wasRevealed = true,
+    this.wasTargetRevealed,
+  });
 }
 
 /// 棋盘数据与走法规则类（10行9列）
@@ -325,7 +331,9 @@ class ChessBoard {
     final move = Move(
         from: Point<int>(fromRow, fromCol), to: Point<int>(toRow, toCol));
     history.add(MoveRecord(
-        move: move, eatenPiece: targetPiece, wasRevealed: fromPiece.revealed));
+      move: move, eatenPiece: targetPiece, wasRevealed: fromPiece.revealed,
+      wasTargetRevealed: isDarkMode && targetPiece != null ? targetPiece
+          .revealed : null,));
 
     if (isDarkMode) {
       fromPiece.revealed = true;
@@ -368,6 +376,10 @@ class ChessBoard {
       final piece = pieces[move.from.x][move.from.y];
       if (piece != null) {
         piece.revealed = lastRecord.wasRevealed;
+      }
+      if (lastRecord.wasTargetRevealed != null &&
+          lastRecord.eatenPiece != null) {
+        lastRecord.eatenPiece!.revealed = lastRecord.wasTargetRevealed!;
       }
     }
 

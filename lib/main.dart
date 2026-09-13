@@ -74,6 +74,48 @@ class GameModePage extends StatelessWidget {
     );
   }
 
+  void _showDarkAIDifficultyDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (context) =>
+          AlertDialog(
+            title: const Text('暗棋 AI 难度', textAlign: TextAlign.center),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(
+                      Icons.sentiment_satisfied, color: Colors.green),
+                  title: const Text('简单难度'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _startDarkAIGame(context, AIDifficulty.easy);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(
+                      Icons.sentiment_neutral, color: Colors.orange),
+                  title: const Text('中等难度'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _startDarkAIGame(context, AIDifficulty.medium);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(
+                      Icons.sentiment_very_dissatisfied, color: Colors.red),
+                  title: const Text('困难难度'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _startDarkAIGame(context, AIDifficulty.hard);
+                  },
+                ),
+              ],
+            ),
+          ),
+    );
+  }
+
   void _startGame(BuildContext context, AIDifficulty difficulty) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -91,6 +133,19 @@ class GameModePage extends StatelessWidget {
       MaterialPageRoute(
         builder: (context) =>
         const ChessGamePage(isPvP: true, gameMode: GameMode.dark),
+      ),
+    );
+  }
+
+  void _startDarkAIGame(BuildContext context, AIDifficulty difficulty) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            ChessGamePage(
+              isPvP: false,
+              gameMode: GameMode.dark,
+              difficulty: difficulty,
+            ),
       ),
     );
   }
@@ -165,6 +220,22 @@ class GameModePage extends StatelessWidget {
               icon: const Icon(Icons.dark_mode, size: 28),
               label: const Text('暗象棋', style: TextStyle(fontSize: 20)),
               onPressed: () => _startDarkGame(context),
+            ),
+            const SizedBox(height: 24),
+
+            // 暗棋人机按钮
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 36, vertical: 16),
+                backgroundColor: Colors.indigo.shade900,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: const Icon(Icons.dark_mode_outlined, size: 28),
+              label: const Text('暗棋人机', style: TextStyle(fontSize: 20)),
+              onPressed: () => _showDarkAIDifficultyDialog(context),
             ),
           ],
         ),

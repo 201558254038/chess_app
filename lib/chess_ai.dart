@@ -83,16 +83,28 @@ class ChessAI {
     _sortMoves(board, allMoves);
 
     for (var move in allMoves) {
+      final movingPiece = board.pieces[move.from.x][move.from.y]!;
       final targetBackup = board.pieces[move.to.x][move.to.y];
-      board.pieces[move.to.x][move.to.y] =
-      board.pieces[move.from.x][move.from.y];
+      final wasRevealed = movingPiece.revealed;
+
+      board.pieces[move.to.x][move.to.y] = movingPiece;
       board.pieces[move.from.x][move.from.y] = null;
+
+      if (board.isDarkMode) {
+        movingPiece.revealed = true;
+        if (board.isKingInCheck(aiColor) || board.areKingsFacingEachOther()) {
+          board.pieces[move.from.x][move.from.y] = movingPiece;
+          board.pieces[move.to.x][move.to.y] = targetBackup;
+          movingPiece.revealed = wasRevealed;
+          continue;
+        }
+      }
 
       int score = _minimax(board, depth - 1, alpha, beta, false, aiColor);
 
-      board.pieces[move.from.x][move.from.y] =
-      board.pieces[move.to.x][move.to.y];
+      board.pieces[move.from.x][move.from.y] = movingPiece;
       board.pieces[move.to.x][move.to.y] = targetBackup;
+      movingPiece.revealed = wasRevealed;
 
       if (score > bestScore) {
         bestScore = score;
@@ -136,16 +148,29 @@ class ChessAI {
     if (isMaximizing) {
       int maxEval = -9999999;
       for (var move in moves) {
+        final movingPiece = board.pieces[move.from.x][move.from.y]!;
         final backup = board.pieces[move.to.x][move.to.y];
-        board.pieces[move.to.x][move.to.y] =
-        board.pieces[move.from.x][move.from.y];
+        final wasRevealed = movingPiece.revealed;
+
+        board.pieces[move.to.x][move.to.y] = movingPiece;
         board.pieces[move.from.x][move.from.y] = null;
+
+        if (board.isDarkMode) {
+          movingPiece.revealed = true;
+          if (board.isKingInCheck(currentTurn) ||
+              board.areKingsFacingEachOther()) {
+            board.pieces[move.from.x][move.from.y] = movingPiece;
+            board.pieces[move.to.x][move.to.y] = backup;
+            movingPiece.revealed = wasRevealed;
+            continue;
+          }
+        }
 
         int eval = _minimax(board, depth - 1, alpha, beta, false, aiColor);
 
-        board.pieces[move.from.x][move.from.y] =
-        board.pieces[move.to.x][move.to.y];
+        board.pieces[move.from.x][move.from.y] = movingPiece;
         board.pieces[move.to.x][move.to.y] = backup;
+        movingPiece.revealed = wasRevealed;
 
         maxEval = max(maxEval, eval);
         alpha = max(alpha, maxEval);
@@ -155,16 +180,29 @@ class ChessAI {
     } else {
       int minEval = 9999999;
       for (var move in moves) {
+        final movingPiece = board.pieces[move.from.x][move.from.y]!;
         final backup = board.pieces[move.to.x][move.to.y];
-        board.pieces[move.to.x][move.to.y] =
-        board.pieces[move.from.x][move.from.y];
+        final wasRevealed = movingPiece.revealed;
+
+        board.pieces[move.to.x][move.to.y] = movingPiece;
         board.pieces[move.from.x][move.from.y] = null;
+
+        if (board.isDarkMode) {
+          movingPiece.revealed = true;
+          if (board.isKingInCheck(currentTurn) ||
+              board.areKingsFacingEachOther()) {
+            board.pieces[move.from.x][move.from.y] = movingPiece;
+            board.pieces[move.to.x][move.to.y] = backup;
+            movingPiece.revealed = wasRevealed;
+            continue;
+          }
+        }
 
         int eval = _minimax(board, depth - 1, alpha, beta, true, aiColor);
 
-        board.pieces[move.from.x][move.from.y] =
-        board.pieces[move.to.x][move.to.y];
+        board.pieces[move.from.x][move.from.y] = movingPiece;
         board.pieces[move.to.x][move.to.y] = backup;
+        movingPiece.revealed = wasRevealed;
 
         minEval = min(minEval, eval);
         beta = min(beta, minEval);
@@ -198,17 +236,30 @@ class ChessAI {
       _sortMoves(board, captureMoves);
 
       for (var move in captureMoves) {
+        final movingPiece = board.pieces[move.from.x][move.from.y]!;
         final backup = board.pieces[move.to.x][move.to.y];
-        board.pieces[move.to.x][move.to.y] =
-        board.pieces[move.from.x][move.from.y];
+        final wasRevealed = movingPiece.revealed;
+
+        board.pieces[move.to.x][move.to.y] = movingPiece;
         board.pieces[move.from.x][move.from.y] = null;
+
+        if (board.isDarkMode) {
+          movingPiece.revealed = true;
+          if (board.isKingInCheck(currentTurn) ||
+              board.areKingsFacingEachOther()) {
+            board.pieces[move.from.x][move.from.y] = movingPiece;
+            board.pieces[move.to.x][move.to.y] = backup;
+            movingPiece.revealed = wasRevealed;
+            continue;
+          }
+        }
 
         int score = _quiescenceSearch(
             board, alpha, beta, false, aiColor, qDepth - 1);
 
-        board.pieces[move.from.x][move.from.y] =
-        board.pieces[move.to.x][move.to.y];
+        board.pieces[move.from.x][move.from.y] = movingPiece;
         board.pieces[move.to.x][move.to.y] = backup;
+        movingPiece.revealed = wasRevealed;
 
         if (score >= beta) return beta;
         if (score > alpha) alpha = score;
@@ -227,17 +278,30 @@ class ChessAI {
       _sortMoves(board, captureMoves);
 
       for (var move in captureMoves) {
+        final movingPiece = board.pieces[move.from.x][move.from.y]!;
         final backup = board.pieces[move.to.x][move.to.y];
-        board.pieces[move.to.x][move.to.y] =
-        board.pieces[move.from.x][move.from.y];
+        final wasRevealed = movingPiece.revealed;
+
+        board.pieces[move.to.x][move.to.y] = movingPiece;
         board.pieces[move.from.x][move.from.y] = null;
+
+        if (board.isDarkMode) {
+          movingPiece.revealed = true;
+          if (board.isKingInCheck(currentTurn) ||
+              board.areKingsFacingEachOther()) {
+            board.pieces[move.from.x][move.from.y] = movingPiece;
+            board.pieces[move.to.x][move.to.y] = backup;
+            movingPiece.revealed = wasRevealed;
+            continue;
+          }
+        }
 
         int score = _quiescenceSearch(
             board, alpha, beta, true, aiColor, qDepth - 1);
 
-        board.pieces[move.from.x][move.from.y] =
-        board.pieces[move.to.x][move.to.y];
+        board.pieces[move.from.x][move.from.y] = movingPiece;
         board.pieces[move.to.x][move.to.y] = backup;
+        movingPiece.revealed = wasRevealed;
 
         if (score <= alpha) return alpha;
         if (score < beta) beta = score;
@@ -250,8 +314,20 @@ class ChessAI {
     moves.sort((a, b) {
       final targetA = board.pieces[a.to.x][a.to.y];
       final targetB = board.pieces[b.to.x][b.to.y];
-      int valA = targetA != null ? (pieceBaseValues[targetA.type] ?? 0) : 0;
-      int valB = targetB != null ? (pieceBaseValues[targetB.type] ?? 0) : 0;
+      int valA = 0;
+      int valB = 0;
+      if (targetA != null) {
+        ChessType evalType = board.isDarkMode && !targetA.revealed
+            ? targetA.positionType
+            : targetA.type;
+        valA = pieceBaseValues[evalType] ?? 0;
+      }
+      if (targetB != null) {
+        ChessType evalType = board.isDarkMode && !targetB.revealed
+            ? targetB.positionType
+            : targetB.type;
+        valB = pieceBaseValues[evalType] ?? 0;
+      }
       return valB.compareTo(valA);
     });
   }
@@ -338,6 +414,10 @@ class ChessAI {
         for (var p in points) {
           final targetPiece = board.pieces[p.x][p.y];
           if (targetPiece == null) continue;
+          if (board.isDarkMode && !targetPiece.revealed) {
+            captures.add(Move(from: Point<int>(r, c), to: p));
+            continue;
+          }
           ChessColor targetEffColor = board.isDarkMode
               ? targetPiece.getEffectiveColor(board.mode, p.x)
               : targetPiece.color;
