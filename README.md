@@ -75,6 +75,12 @@ flutter run -d windows    # Windows
 flutter run              # Android（需连接设备或模拟器）
 ```
 
+### 打包apk
+
+```bash
+cider bump patch --bump-build && flutter build apk --release
+```
+
 ## 🎯 游戏玩法
 
 1. **开始游戏**：红方（玩家）先行
