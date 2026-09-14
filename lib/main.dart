@@ -6,10 +6,11 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
-import 'board_painter.dart';
 import 'chess_ai.dart';
 import 'chess_board.dart';
 import 'chess_model.dart';
+import 'widgets/chess_board_widget.dart';
+import 'widgets/chess_grid_painter.dart';
 
 /// 应用入口函数，启动 Flutter 应用
 void main() {
@@ -405,7 +406,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 将触摸坐标解析为棋盘行列，返回 (row, col) 或 null
   /// 通过计算触摸点到最近棋盘点的距离，判断是否落在有效棋子范围内
   Point<int>? _parseBoardPosition(Offset localPosition, Size size) {
-    final metrics = BoardPainter.getBoardMetrics(size);
+    final metrics = ChessGridPainter.getBoardMetrics(size);
     final px = metrics['paddingX']!; // 棋盘左边距
     final py = metrics['paddingY']!; // 棋盘上边距
     final cw = metrics['cw']!; // 每列宽度
@@ -772,19 +773,14 @@ class _ChessGamePageState extends State<ChessGamePage> {
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       return GestureDetector(
-                        // 暗棋与普通模式使用不同的点击处理逻辑
                         onTapDown: (details) =>
                         _board.isDarkMode
                             ? _handleDarkTap(details, context)
                             : _handleTap(details, context),
-                        child: CustomPaint(
-                          size: Size(
-                              constraints.maxWidth, constraints.maxHeight),
-                          painter: BoardPainter(
-                            board: _board,
-                            selectedPoint: _selectedPoint,
-                            legalMoves: legalMoves,
-                          ),
+                        child: ChessBoardWidget(
+                          board: _board,
+                          selectedPoint: _selectedPoint,
+                          legalMoves: legalMoves,
                         ),
                       );
                     },
