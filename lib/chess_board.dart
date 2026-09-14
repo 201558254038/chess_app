@@ -1,13 +1,16 @@
+// 棋盘数据与走法规则实现文件
+// 包含棋盘初始化、走法校验、走子/吃子/悔棋、将军/绝杀/将帅照面判断等核心规则
+
 import 'dart:math';
 
 import 'chess_model.dart';
 
-/// 用于记录历史步骤的结构体
+/// 用于记录历史走法的结构体，支持悔棋时还原状态
 class MoveRecord {
-  final Move move;
-  final ChessPiece? eatenPiece;
-  final bool wasRevealed;
-  final bool? wasTargetRevealed;
+  final Move move; // 走法的起点和终点
+  final ChessPiece? eatenPiece; // 被吃掉的棋子（用于悔棋还原）
+  final bool wasRevealed; // 走子前该棋子的翻面状态（暗棋模式用）
+  final bool? wasTargetRevealed; // 被吃目标棋子的翻面状态（暗棋模式用）
 
   MoveRecord({
     required this.move,
@@ -18,24 +21,31 @@ class MoveRecord {
 }
 
 /// 棋盘数据与走法规则类（10行9列）
+/// 封装了整个棋盘的状态管理和中国象棋的全部走法规则
 class ChessBoard {
-  final GameMode mode;
+  final GameMode mode; // 当前游戏模式：普通或暗棋
+
+  // 棋盘二维数组，10 行 9 列，每个格子可能为空(null)或存放一个棋子
   List<List<ChessPiece?>> pieces = List.generate(
       10, (_) => List.filled(9, null));
 
-  Move? lastMove;
-  final List<MoveRecord> history = [];
-  final List<ChessPiece> eatenRedPieces = [];
-  final List<ChessPiece> eatenBlackPieces = [];
-  final List<String> _positionKeyHistory = [];
+  Move? lastMove; // 上一步走法（用于绘制高亮）
+  final List<MoveRecord> history = []; // 历史走法记录栈，用于悔棋
+  final List<ChessPiece> eatenRedPieces = []; // 被吃掉的红方棋子列表
+  final List<ChessPiece> eatenBlackPieces = []; // 被吃掉的黑方棋子列表
+  final List<String> _positionKeyHistory = []; // 历史局面哈希，用于 AI 避免重复局面
 
+  /// 构造函数，根据模式初始化棋盘
   ChessBoard({this.mode = GameMode.normal}) {
     initBoard();
   }
 
+  /// 是否为暗棋模式
   bool get isDarkMode => mode == GameMode.dark;
 
+  /// 初始化棋盘：清空所有格子、历史记录，再按模式布置初始棋局
   void initBoard() {
+    // 清空棋盘
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         pieces[r][c] = null;
@@ -44,14 +54,18 @@ class ChessBoard {
     history.clear();
     _positionKeyHistory.clear();
 
+    // 按模式布置棋局
     if (mode == GameMode.dark) {
       _initDarkBoard();
     } else {
       _initNormalBoard();
     }
+    // 记录初始局面的哈希
     _positionKeyHistory.add(computePositionKey());
   }
 
+  /// 普通模式初始化：按传统中国象棋开局布置双方棋子
+  /// 行 0-4 为黑方半场，行 5-9 为红方半场
   void _initNormalBoard() {
     pieces[0][0] = ChessPiece(type: ChessType.rook, color: ChessColor.black);
     pieces[0][1] = ChessPiece(type: ChessType.knight, color: ChessColor.black);
@@ -87,12 +101,17 @@ class ChessBoard {
     }
   }
 
+  /// 暗棋模式初始化：将 30 颗非帅/将棋子随机打乱后背面朝上放置
+  /// 双方的帅/将明放在九宫中心，其余棋子随机分配真实身份和位置类型
   void _initDarkBoard() {
+    // 双方将/帅明放于九宫中心（已翻面）
     pieces[0][4] = ChessPiece(
         type: ChessType.king, color: ChessColor.black, revealed: true);
     pieces[9][4] =
         ChessPiece(type: ChessType.king, color: ChessColor.red, revealed: true);
 
+    // 定义每个暗子位置的"位置类型"（即该位置在普通开局中应有的棋子类型）
+    // 暗子未翻面时按此 positionType 的规则走棋
     final positions = <_DarkPos>[
       _DarkPos(0, 0, ChessType.rook), _DarkPos(0, 1, ChessType.knight),
       _DarkPos(0, 2, ChessType.elephant), _DarkPos(0, 3, ChessType.advisor),
@@ -112,6 +131,7 @@ class ChessBoard {
       _DarkPos(9, 7, ChessType.knight), _DarkPos(9, 8, ChessType.rook),
     ];
 
+    // 一方拥有的 15 颗棋子类型清单（不含将/帅）
     final pieceTypes = const [
       ChessType.rook,
       ChessType.rook,
@@ -130,6 +150,7 @@ class ChessBoard {
       ChessType.pawn,
     ];
 
+    // 生成红黑双方共 30 颗棋子的真实类型和阵营列表
     final allTypes = <ChessType>[];
     final allColors = <ChessColor>[];
     for (var t in pieceTypes) {
@@ -141,80 +162,92 @@ class ChessBoard {
       allColors.add(ChessColor.red);
     }
 
+    // 生成 0~29 的随机索引，用于将棋子随机分配到各个位置
     final indices = List.generate(30, (i) => i);
     indices.shuffle(Random());
 
+    // 按随机索引放置暗子，所有暗子初始未翻面
     for (int i = 0; i < positions.length; i++) {
       final pos = positions[i];
       final idx = indices[i];
       pieces[pos.row][pos.col] = ChessPiece(
-        type: allTypes[idx],
-        color: allColors[idx],
-        positionType: pos.type,
+        type: allTypes[idx], // 随机分配的真实类型
+        color: allColors[idx], // 随机分配的真实阵营
+        positionType: pos.type, // 该位置决定的走法类型
         revealed: false,
       );
     }
   }
 
-  /// 校验走法是否合法
+  /// 校验走法是否合法（核心规则校验）
+  /// [fromRow, fromCol] 起点，[toRow, toCol] 终点
+  /// 返回 true 表示该走法符合棋子走法规则（不考虑将军安全性）
   bool isValidMove(int fromRow, int fromCol, int toRow, int toCol) {
-    final piece = pieces[fromRow][fromCol];
-    final targetPiece = pieces[toRow][toCol];
+    final piece = pieces[fromRow][fromCol]; // 走子的棋子
+    final targetPiece = pieces[toRow][toCol]; // 目标格的棋子
 
+    // 起点无棋子或未移动，不合法
     if (piece == null) return false;
     if (fromRow == toRow && fromCol == toCol) return false;
 
+    // 目标格有棋子时，检查是否为己方（己方不能吃己方）
     if (targetPiece != null) {
       if (isDarkMode && !targetPiece.revealed) {
-        // 暗子可以被任意一方吃掉
+        // 暗棋模式下，未翻面的暗子可以被任意一方吃掉
       } else {
         bool sourceRed = piece.getEffectiveColor(mode, fromRow) ==
             ChessColor.red;
         bool targetRed = targetPiece.revealed
             ? targetPiece.color == ChessColor.red
             : targetPiece.getEffectiveColor(mode, toRow) == ChessColor.red;
-        if (sourceRed == targetRed) return false;
+        if (sourceRed == targetRed) return false; // 同色不能吃
       }
     }
 
+    // 获取棋子当前生效类型（暗棋暗子用 positionType）
     ChessType effectiveType = piece.getEffectiveType(mode);
-    int dr = toRow - fromRow;
-    int dc = toCol - fromCol;
+    int dr = toRow - fromRow; // 行方向位移
+    int dc = toCol - fromCol; // 列方向位移
     int absDr = dr.abs();
     int absDc = dc.abs();
 
+    // 按棋子类型分别校验走法规则
     switch (effectiveType) {
-      case ChessType.rook:
+      case ChessType.rook: // 车：直线行走，不能越子
         if (fromRow != toRow && fromCol != toCol) return false;
         return _countPiecesBetween(fromRow, fromCol, toRow, toCol) == 0;
 
-      case ChessType.cannon:
+      case ChessType.cannon: // 炮：直线行走，吃子时必须隔一个棋子（炮架）
         if (fromRow != toRow && fromCol != toCol) return false;
         int count = _countPiecesBetween(fromRow, fromCol, toRow, toCol);
         return targetPiece == null ? count == 0 : count == 1;
 
-      case ChessType.knight:
+      case ChessType.knight: // 马：走日字，不能别马腿
         if (!((absDr == 2 && absDc == 1) || (absDr == 1 && absDc == 2)))
           return false;
+        // 计算马腿位置（行进方向中间那格）
         int legRow = fromRow + (absDr == 2 ? (dr ~/ 2) : 0);
         int legCol = fromCol + (absDc == 2 ? (dc ~/ 2) : 0);
         return pieces[legRow][legCol] == null;
 
-      case ChessType.elephant:
+      case ChessType.elephant: // 象：走田字，不能过河（暗棋明象除外），不能塞象眼
         if (absDr != 2 || absDc != 2) return false;
+        // 暗棋模式下已翻面的明象可以过河
         bool canCrossRiver = isDarkMode && piece.revealed &&
             piece.type == ChessType.elephant;
         if (!canCrossRiver) {
           final effColor = piece.getEffectiveColor(mode, fromRow);
-          if (effColor == ChessColor.red && toRow < 5) return false;
-          if (effColor == ChessColor.black && toRow > 4) return false;
+          if (effColor == ChessColor.red && toRow < 5) return false; // 红象不过河
+          if (effColor == ChessColor.black && toRow > 4) return false; // 黑象不过河
         }
+        // 象眼（田字中心）不能有棋子
         int eyeRow = fromRow + dr ~/ 2;
         int eyeCol = fromCol + dc ~/ 2;
         return pieces[eyeRow][eyeCol] == null;
 
-      case ChessType.advisor:
+      case ChessType.advisor: // 仕/士：走一步斜线，不能出九宫（暗棋明仕除外）
         if (absDr != 1 || absDc != 1) return false;
+        // 暗棋模式下已翻面的明仕可以出九宫
         bool canLeavePalace = isDarkMode && piece.revealed &&
             piece.type == ChessType.advisor;
         if (!canLeavePalace) {
@@ -223,20 +256,22 @@ class ChessBoard {
         }
         return true;
 
-      case ChessType.king:
+      case ChessType.king: // 将/帅：九宫格内走一步直线
         if ((absDr == 1 && absDc == 0) || (absDr == 0 && absDc == 1)) {
           return _isInPalace(toRow, toCol, piece.color);
         }
         return false;
 
-      case ChessType.pawn:
+      case ChessType.pawn: // 兵/卒：未过河只能前进，过河后可横走一步
         ChessColor effectiveColor = piece.getEffectiveColor(mode, fromRow);
         if (effectiveColor == ChessColor.red) {
+          // 红兵只能向上走（行号减小）
           if (dr > 0) return false;
           return fromRow >= 5
-              ? (dr == -1 && dc == 0)
-              : ((dr == -1 && dc == 0) || (dr == 0 && absDc == 1));
+              ? (dr == -1 && dc == 0) // 未过河：只能前进
+              : ((dr == -1 && dc == 0) || (dr == 0 && absDc == 1)); // 过河后：可前可横
         } else {
+          // 黑卒只能向下走（行号增大）
           if (dr < 0) return false;
           return fromRow <= 4
               ? (dr == 1 && dc == 0)
@@ -245,15 +280,19 @@ class ChessBoard {
     }
   }
 
+  /// 统计两点之间（直线上）的棋子数量
+  /// 用于判断车/炮是否越子，马腿/象眼是否被堵
   int _countPiecesBetween(int r1, int c1, int r2, int c2) {
     int count = 0;
     if (r1 == r2) {
+      // 同一行：统计列之间的棋子
       int start = min(c1, c2) + 1;
       int end = max(c1, c2);
       for (int c = start; c < end; c++) {
         if (pieces[r1][c] != null) count++;
       }
     } else if (c1 == c2) {
+      // 同一列：统计行之间的棋子
       int start = min(r1, r2) + 1;
       int end = max(r1, r2);
       for (int r = start; r < end; r++) {
@@ -263,6 +302,8 @@ class ChessBoard {
     return count;
   }
 
+  /// 判断指定坐标是否在某方九宫格内
+  /// 红方九宫：行7-9，列3-5；黑方九宫：行0-2，列3-5
   bool _isInPalace(int row, int col, ChessColor color) {
     if (col < 3 || col > 5) return false;
     return color == ChessColor.red
@@ -270,12 +311,15 @@ class ChessBoard {
         : (row >= 0 && row <= 2);
   }
 
+  /// 获取某个棋子的所有合法走法
+  /// [checkSafety] 为 true 时会过滤掉会导致己方被将军的走法（普通模式）
   List<Point<int>> getLegalMoves(int fromRow, int fromCol,
       {bool checkSafety = false}) {
     final List<Point<int>> legalMoves = [];
     final piece = pieces[fromRow][fromCol];
     if (piece == null) return legalMoves;
 
+    // 遍历棋盘所有位置，收集所有合法走法
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         if (isValidMove(fromRow, fromCol, r, c)) {
@@ -284,10 +328,13 @@ class ChessBoard {
       }
     }
 
+    // 暗棋模式不做安全过滤（暗棋规则不同）；普通模式按需过滤
     if (!checkSafety || isDarkMode) return legalMoves;
     return _filterSafeMoves(legalMoves, fromRow, fromCol);
   }
 
+  /// 过滤掉会导致己方被将军或将帅照面的走法，返回安全走法列表
+  /// 实现方式：模拟走子，检查是否仍处于被将军状态，再还原棋盘
   List<Point<int>> _filterSafeMoves(List<Point<int>> rawMoves, int fromRow,
       int fromCol) {
     final movingPiece = pieces[fromRow][fromCol];
@@ -295,23 +342,28 @@ class ChessBoard {
 
     List<Point<int>> safeMoves = [];
     for (var target in rawMoves) {
+      // 模拟走子：临时移动棋子
       final backup = pieces[target.x][target.y];
       pieces[target.x][target.y] = movingPiece;
       pieces[fromRow][fromCol] = null;
 
+      // 检查走子后己方是否仍被将军，或将帅是否照面
       bool stillInCheck = isKingInCheck(movingPiece.color);
       bool kingsFacing = areKingsFacingEachOther();
 
+      // 只有不被将军且将帅不照面的走法才是安全的
       if (!stillInCheck && !kingsFacing) {
         safeMoves.add(target);
       }
 
+      // 还原棋盘
       pieces[fromRow][fromCol] = movingPiece;
       pieces[target.x][target.y] = backup;
     }
     return safeMoves;
   }
 
+  /// 判断指定颜色的将/帅是否还在棋盘上（是否被吃）
   bool isKingAlive(ChessColor color) {
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
@@ -325,12 +377,14 @@ class ChessBoard {
     return false;
   }
 
+  /// 执行一步走法：记录历史、翻面（暗棋）、吃子、移动棋子
   void makeMove(int fromRow, int fromCol, int toRow, int toCol) {
-    final fromPiece = pieces[fromRow][fromCol];
-    final targetPiece = pieces[toRow][toCol];
+    final fromPiece = pieces[fromRow][fromCol]; // 走子棋子
+    final targetPiece = pieces[toRow][toCol]; // 目标格棋子（可能被吃）
 
     if (fromPiece == null) return;
 
+    // 记录历史走法，用于悔棋还原
     final move = Move(
         from: Point<int>(fromRow, fromCol), to: Point<int>(toRow, toCol));
     history.add(MoveRecord(
@@ -338,14 +392,18 @@ class ChessBoard {
       wasTargetRevealed: isDarkMode && targetPiece != null ? targetPiece
           .revealed : null,));
 
+    // 暗棋模式：走子时翻明该棋子
     if (isDarkMode) {
       fromPiece.revealed = true;
     }
 
+    // 处理被吃的棋子
     if (targetPiece != null) {
+      // 暗棋模式：吃暗子时将其翻面
       if (isDarkMode && !targetPiece.revealed) {
         targetPiece.revealed = true;
       }
+      // 按阵营记录被吃棋子
       if (targetPiece.color == ChessColor.red) {
         eatenRedPieces.add(targetPiece);
       } else {
@@ -353,21 +411,26 @@ class ChessBoard {
       }
     }
 
+    // 移动棋子
     pieces[toRow][toCol] = fromPiece;
     pieces[fromRow][fromCol] = null;
-    lastMove = move;
-    _positionKeyHistory.add(computePositionKey());
+    lastMove = move; // 记录上一步走法（用于高亮绘制）
+    _positionKeyHistory.add(computePositionKey()); // 记录局面哈希
   }
 
+  /// 撤销上一步走法，还原棋盘状态
+  /// 返回 true 表示成功悔棋
   bool undoMove() {
     if (history.isEmpty) return false;
 
-    final lastRecord = history.removeLast();
+    final lastRecord = history.removeLast(); // 取出上一步记录
     final move = lastRecord.move;
 
+    // 将棋子移回起点
     pieces[move.from.x][move.from.y] = pieces[move.to.x][move.to.y];
-    pieces[move.to.x][move.to.y] = lastRecord.eatenPiece;
+    pieces[move.to.x][move.to.y] = lastRecord.eatenPiece; // 还原被吃棋子
 
+    // 从被吃列表中移除
     if (lastRecord.eatenPiece != null) {
       if (lastRecord.eatenPiece!.color == ChessColor.red) {
         eatenRedPieces.removeLast();
@@ -376,6 +439,7 @@ class ChessBoard {
       }
     }
 
+    // 暗棋模式：还原翻面状态
     if (isDarkMode) {
       final piece = pieces[move.from.x][move.from.y];
       if (piece != null) {
@@ -387,6 +451,7 @@ class ChessBoard {
       }
     }
 
+    // 更新上一步走法记录
     if (history.isNotEmpty) {
       lastMove = history.last.move;
     } else {
@@ -399,6 +464,7 @@ class ChessBoard {
     return true;
   }
 
+  /// 重置棋盘到初始状态
   void reset() {
     initBoard();
     lastMove = null;
@@ -406,6 +472,8 @@ class ChessBoard {
     eatenBlackPieces.clear();
   }
 
+  /// 计算当前局面的唯一哈希字符串（用于 AI 避免重复局面检测）
+  /// 编码格式：每个格子用 "类型索引+阵营索引+翻面标志" 表示，空格用 "0" 表示
   String computePositionKey() {
     StringBuffer sb = StringBuffer();
     for (int r = 0; r < 10; r++) {
@@ -421,6 +489,7 @@ class ChessBoard {
     return sb.toString();
   }
 
+  /// 获取最近 count 步的局面哈希列表（用于 AI 检测重复局面）
   List<String> getRecentPositionKeys(int count) {
     if (_positionKeyHistory.isEmpty) return [];
     int start = _positionKeyHistory.length - count;
@@ -428,7 +497,10 @@ class ChessBoard {
     return _positionKeyHistory.sublist(start);
   }
 
+  /// 判断指定颜色的将/帅是否被将军
+  /// 遍历所有敌方棋子，检查是否能直接攻击到将/帅的位置
   bool isKingInCheck(ChessColor color) {
+    // 先找到指定颜色将/帅的位置
     Point<int>? kingPos;
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
@@ -442,19 +514,23 @@ class ChessBoard {
 
     if (kingPos == null) return false;
 
+    // 遍历所有棋子，检查敌方棋子是否能走到将/帅位置
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         final piece = pieces[r][c];
         if (piece == null) continue;
-        if (piece.type == ChessType.king) continue;
+        if (piece.type == ChessType.king) continue; // 将/帅不参与将军检测
 
+        // 判断是否为敌方棋子
         bool isEnemy;
         if (isDarkMode && !piece.revealed) {
+          // 暗棋暗子按半场判断敌友
           isEnemy = (color == ChessColor.red) ? (r <= 4) : (r >= 5);
         } else {
           isEnemy = piece.color != color;
         }
 
+        // 如果敌方棋子能合法走到将/帅位置，则被将军
         if (isEnemy && isValidMove(r, c, kingPos.x, kingPos.y)) {
           return true;
         }
@@ -464,6 +540,9 @@ class ChessBoard {
     return false;
   }
 
+  /// 获取某个棋子的所有安全合法走法
+  /// 暗棋模式直接返回所有合法走法（暗棋不做安全过滤）
+  /// 普通模式会过滤掉会导致己方被将军的走法
   List<Point<int>> getSafeLegalMoves(int fromRow, int fromCol) {
     if (isDarkMode) return getLegalMoves(fromRow, fromCol);
 
@@ -471,17 +550,21 @@ class ChessBoard {
     return _filterSafeMoves(rawMoves, fromRow, fromCol);
   }
 
+  /// 判断指定颜色是否被绝杀/困毙
+  /// 遍历该方所有棋子，若没有任何棋子有安全合法走法，则被绝杀/困毙
   bool isCheckmated(ChessColor color) {
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         final piece = pieces[r][c];
         if (piece == null) continue;
         if (isDarkMode) {
+          // 暗棋模式按生效阵营判断
           if (piece.getEffectiveColor(mode, r) == color) {
             final moves = getSafeLegalMoves(r, c);
-            if (moves.isNotEmpty) return false;
+            if (moves.isNotEmpty) return false; // 有可走棋步，未绝杀
           }
         } else {
+          // 普通模式按真实阵营判断
           if (piece.color == color) {
             final moves = getSafeLegalMoves(r, c);
             if (moves.isNotEmpty) return false;
@@ -489,13 +572,16 @@ class ChessBoard {
         }
       }
     }
-    return true;
+    return true; // 所有棋子都无合法走法，被绝杀/困毙
   }
 
+  /// 判断双方将/帅是否照面（同列且中间无子）
+  /// 中国象棋规则：将/帅不能直接照面，否则犯规
   bool areKingsFacingEachOther() {
     Point<int>? redKingPos;
     Point<int>? blackKingPos;
 
+    // 找到双方将/帅的位置
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         final p = pieces[r][c];
@@ -510,21 +596,24 @@ class ChessBoard {
     }
 
     if (redKingPos == null || blackKingPos == null) return false;
-    if (redKingPos.y != blackKingPos.y) return false;
+    if (redKingPos.y != blackKingPos.y) return false; // 不在同一列
 
+    // 检查两将/帅之间是否有棋子阻挡
     int minRow = min(redKingPos.x, blackKingPos.x);
     int maxRow = max(redKingPos.x, blackKingPos.x);
 
     for (int r = minRow + 1; r < maxRow; r++) {
       if (pieces[r][redKingPos.y] != null) {
-        return false;
+        return false; // 中间有棋子，未照面
       }
     }
 
-    return true;
+    return true; // 同列且中间无子，将帅照面
   }
 }
 
+/// 暗棋模式中记录某个位置及其"位置类型"的辅助类
+/// [row, col] 棋盘坐标，[type] 该位置在普通开局中应有的棋子类型
 class _DarkPos {
   final int row;
   final int col;

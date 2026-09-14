@@ -1,4 +1,6 @@
-// lib/main.dart
+// 应用入口与 UI 主界面文件
+// 包含应用启动、游戏模式选择页面、象棋对战主页面及交互逻辑
+// 支持人人对战、人机对战（多难度）、暗象棋、暗棋人机四种模式
 
 import 'dart:math';
 
@@ -9,10 +11,12 @@ import 'chess_ai.dart';
 import 'chess_board.dart';
 import 'chess_model.dart';
 
+/// 应用入口函数，启动 Flutter 应用
 void main() {
   runApp(const XiangqiApp());
 }
 
+/// 应用根 Widget，配置主题与首页
 class XiangqiApp extends StatelessWidget {
   const XiangqiApp({super.key});
 
@@ -31,7 +35,7 @@ class XiangqiApp extends StatelessWidget {
 class GameModePage extends StatelessWidget {
   const GameModePage({super.key});
 
-  /// 弹出人机难度选择对话框
+  /// 弹出普通模式人机对战的 AI 难度选择对话框
   void _showDifficultyDialog(BuildContext context) {
     showDialog(
       context: context,
@@ -74,6 +78,7 @@ class GameModePage extends StatelessWidget {
     );
   }
 
+  /// 弹出暗棋模式人机对战的 AI 难度选择对话框
   void _showDarkAIDifficultyDialog(BuildContext context) {
     showDialog(
       context: context,
@@ -116,6 +121,7 @@ class GameModePage extends StatelessWidget {
     );
   }
 
+  /// 启动普通模式人机对战（玩家执红，AI 执黑）
   void _startGame(BuildContext context, AIDifficulty difficulty) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -128,6 +134,7 @@ class GameModePage extends StatelessWidget {
     );
   }
 
+  /// 启动暗象棋人人对战（双方执红黑轮流，暗棋规则）
   void _startDarkGame(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -137,6 +144,7 @@ class GameModePage extends StatelessWidget {
     );
   }
 
+  /// 启动暗棋模式人机对战（玩家执红，AI 执黑）
   void _startDarkAIGame(BuildContext context, AIDifficulty difficulty) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -244,11 +252,13 @@ class GameModePage extends StatelessWidget {
   }
 }
 
-/// 象棋对战主页面
+/// 象棋对战主页面（StatefulWidget）
+/// 承载棋盘渲染、用户交互、AI 走棋、游戏状态判定等核心 UI 逻辑
+/// 通过 [isPvP] 区分人人/人机，通过 [gameMode] 区分普通/暗棋
 class ChessGamePage extends StatefulWidget {
-  final bool isPvP;
-  final AIDifficulty difficulty;
-  final GameMode gameMode;
+  final bool isPvP; // 是否为人人对战模式（false 为人机对战）
+  final AIDifficulty difficulty; // 人机对战的 AI 难度
+  final GameMode gameMode; // 游戏模式：普通 / 暗棋
 
   const ChessGamePage({
     super.key,
@@ -261,21 +271,24 @@ class ChessGamePage extends StatefulWidget {
   State<ChessGamePage> createState() => _ChessGamePageState();
 }
 
+/// 象棋对战页面的状态类
 class _ChessGamePageState extends State<ChessGamePage> {
-  late final ChessBoard _board;
-  Point<int>? _selectedPoint;
-  ChessColor _currentTurn = ChessColor.red;
-  bool _isGameOver = false;
+  late final ChessBoard _board; // 棋盘数据与规则对象
+  Point<int>? _selectedPoint; // 当前选中的棋子坐标（null 表示未选中）
+  ChessColor _currentTurn = ChessColor.red; // 当前轮到哪方走棋（红方先行）
+  bool _isGameOver = false; // 游戏是否已结束
 
   @override
   void initState() {
     super.initState();
+    // 根据配置的游戏模式初始化棋盘
     _board = ChessBoard(mode: widget.gameMode);
   }
 
-  // 修改 lib/main.dart 中的 _checkGameOver
-
+  /// 检查游戏是否结束并弹出胜负对话框
+  /// 判定顺序：将/帅被吃 → 暗棋自曝判定 → 将帅照面 → 绝杀/困毙
   void _checkGameOver() {
+    // 1. 将/帅被吃直接判负
     bool redKingAlive = _board.isKingAlive(ChessColor.red);
     bool blackKingAlive = _board.isKingAlive(ChessColor.black);
 
@@ -285,11 +298,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
 
+    // 暗棋模式：走子翻面后可能自曝，走单独判定逻辑
     if (_board.isDarkMode) {
       _checkDarkGameOver();
       return;
     }
 
+    // 2. 将帅照面违规（由当前走子方的对手造成，当前走子方胜）
     if (_board.areKingsFacingEachOther()) {
       ChessColor ruleBreaker = _currentTurn == ChessColor.red
           ? ChessColor.black
@@ -302,6 +317,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
 
+    // 3. 当前方无合法走法 → 被绝杀/困毙，另一方获胜
     if (_board.isCheckmated(_currentTurn)) {
       ChessColor winner = _currentTurn == ChessColor.red
           ? ChessColor.black
@@ -310,7 +326,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
+  /// 暗棋模式游戏结束判定
+  /// 暗棋走子会翻面，可能导致自曝：被将军、被绝杀、将帅照面均判走子方负
   void _checkDarkGameOver() {
+    // mover 为刚走完棋的一方（自曝判定针对走子方）
     final mover = _currentTurn == ChessColor.red ? ChessColor.black : ChessColor
         .red;
 
@@ -334,8 +353,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
+  /// 弹出游戏结束对话框，显示胜利方与胜利原因，并提供"再来一局"按钮
+  /// [winner] 获胜方颜色，[reason] 胜利原因说明
   void _showWinnerDialog(ChessColor winner, {required String reason}) {
     _isGameOver = true;
+    // 根据模式显示不同的胜利文案（人机模式标注 AI）
     String winnerText = widget.isPvP
         ? (winner == ChessColor.red ? "红方胜利！" : "黑方胜利！")
         : (winner == ChessColor.red ? "红方胜利！" : "黑方（AI）胜利！");
@@ -370,6 +392,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     );
   }
 
+  /// 重置游戏到初始状态：重开棋盘、清空选中、红方先行、游戏未结束
   void _resetGame() {
     setState(() {
       _board.reset();
@@ -380,24 +403,29 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 将触摸坐标解析为棋盘行列，返回 (row, col) 或 null
+  /// 通过计算触摸点到最近棋盘点的距离，判断是否落在有效棋子范围内
   Point<int>? _parseBoardPosition(Offset localPosition, Size size) {
     final metrics = BoardPainter.getBoardMetrics(size);
-    final px = metrics['paddingX']!;
-    final py = metrics['paddingY']!;
-    final cw = metrics['cw']!;
-    final ch = metrics['ch']!;
+    final px = metrics['paddingX']!; // 棋盘左边距
+    final py = metrics['paddingY']!; // 棋盘上边距
+    final cw = metrics['cw']!; // 每列宽度
+    final ch = metrics['ch']!; // 每行高度
 
+    // 计算触摸点最近的棋盘点行列
     int col = ((localPosition.dx - px) / cw).round();
     int row = ((localPosition.dy - py) / ch).round();
 
+    // 计算触摸点到最近棋盘点的距离
     double nearestX = px + col * cw;
     double nearestY = py + row * ch;
     double distance = sqrt(
         pow(localPosition.dx - nearestX, 2) +
             pow(localPosition.dy - nearestY, 2));
 
+    // 最大可触摸半径（约半个格子宽度），超出则视为未点中
     double maxTouchRadius = cw * 0.48;
 
+    // 超出棋盘范围或距离过远，返回 null
     if (col < 0 || col > 8 || row < 0 || row > 9 || distance > maxTouchRadius) {
       return null;
     }
@@ -405,6 +433,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 暗棋模式：统一单击处理
+  /// 交互逻辑：未选中时选中己方棋子；已选中时若点击合法目标则走子，否则切换选中或取消
   void _handleDarkTap(TapDownDetails details, BuildContext context) {
     if (_isGameOver || (!widget.isPvP && _currentTurn == ChessColor.black))
       return;
@@ -470,7 +499,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
+  /// 普通模式：处理棋盘单击交互
+  /// 流程：未选中 → 选中己方棋子；已选中 → 点击同位置取消 / 点击己方其他棋子切换 / 点击合法目标走子
   void _handleTap(TapDownDetails details, BuildContext context) {
+    // 游戏结束或人机模式下轮到 AI 时，忽略玩家点击
     if (_isGameOver || (!widget.isPvP && _currentTurn == ChessColor.black))
       return;
 
@@ -483,6 +515,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     setState(() {
       final clickedPiece = _board.pieces[row][col];
 
+      // 未选中任何棋子：尝试选中当前回合方的棋子
       if (_selectedPoint == null) {
         bool canSelect = false;
         if (clickedPiece != null) {
@@ -495,18 +528,22 @@ class _ChessGamePageState extends State<ChessGamePage> {
           _selectedPoint = Point<int>(row, col);
         }
       } else {
+        // 已有选中棋子
         final fromRow = _selectedPoint!.x;
         final fromCol = _selectedPoint!.y;
         final selectedPiece = _board.pieces[fromRow][fromCol];
 
+        // 选中棋子不存在（异常情况），清空选中
         if (selectedPiece == null) {
           _selectedPoint = null;
           return;
         }
 
+        // 点击已选中棋子本身 → 取消选中
         if (fromRow == row && fromCol == col) {
           _selectedPoint = null;
         } else {
+          // 点击己方其他棋子 → 切换选中
           ChessColor selectedEffColor = _board.isDarkMode
               ? selectedPiece.getEffectiveColor(_board.mode, fromRow)
               : selectedPiece.color;
@@ -521,6 +558,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
             }
           }
 
+          // 点击目标为合法走法 → 执行走子
           List<Point<int>> safeMoves = _board.getSafeLegalMoves(
               fromRow, fromCol);
           bool legal = safeMoves.contains(Point(row, col));
@@ -529,19 +567,14 @@ class _ChessGamePageState extends State<ChessGamePage> {
             _board.makeMove(fromRow, fromCol, row, col);
             _selectedPoint = null;
 
-            // 翻面后重新判断当前回合棋子归属
-            if (_board.isDarkMode) {
-              _currentTurn =
-              _currentTurn == ChessColor.red ? ChessColor.black : ChessColor
-                  .red;
-            } else {
-              _currentTurn =
-              _currentTurn == ChessColor.red ? ChessColor.black : ChessColor
-                  .red;
-            }
+            // 走子后切换回合到对方
+            _currentTurn =
+            _currentTurn == ChessColor.red ? ChessColor.black : ChessColor
+                .red;
 
             _checkGameOver();
 
+            // 人机模式下，轮到 AI 时延迟触发 AI 走棋
             if (!_isGameOver) {
               if (!widget.isPvP && _currentTurn == ChessColor.black) {
                 Future.delayed(const Duration(milliseconds: 300), () {
@@ -555,12 +588,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
     });
   }
 
-  // 2. 修改 AI 走棋逻辑
+  /// 触发 AI 走棋：调用 AI 计算最佳走法并执行
+  /// 直接在主线程同步调用（搜索深度 2~3，现代设备可承受）
   void _makeAIMove() async {
     if (_isGameOver) return;
 
-    // 直接在主线程调用 AI（避免 Isolate 序列化问题）
-    // 象棋 AI 计算量较小（深度2-3），现代设备不会卡顿
+    // 让 AI 以黑方身份计算最佳走法
     final aiMove = ChessAI.getBestMove(
         _board, ChessColor.black, difficulty: widget.difficulty);
 
@@ -569,13 +602,14 @@ class _ChessGamePageState extends State<ChessGamePage> {
     if (aiMove != null) {
       setState(() {
         _board.makeMove(aiMove.from.x, aiMove.from.y, aiMove.to.x, aiMove.to.y);
-        _currentTurn = ChessColor.red;
+        _currentTurn = ChessColor.red; // AI 走完，轮到玩家（红方）
 
         _checkGameOver();
       });
     }
   }
 
+  /// 获取 AI 难度的中文显示文本
   String _getDifficultyText() {
     switch (widget.difficulty) {
       case AIDifficulty.easy:
@@ -587,6 +621,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
+  /// 悔棋：人人模式撤销 1 步；人机模式撤销 2 步（AI + 玩家各 1 步），恢复轮到玩家
   void _undo() {
     if (_isGameOver) return;
 
@@ -615,13 +650,16 @@ class _ChessGamePageState extends State<ChessGamePage> {
       }
     });
   }
+
+  /// 构建对战页面 UI：顶部信息栏（模式 + 当前回合）+ 棋盘绘制区
   @override
   Widget build(BuildContext context) {
-    // 修改点：选棋时提示安全走法，过滤非法应将
+    // 计算当前选中棋子的安全合法走法（用于绘制落子提示点）
     final List<Point<int>> legalMoves = _selectedPoint != null
         ? _board.getSafeLegalMoves(_selectedPoint!.x, _selectedPoint!.y)
         : [];
 
+    // 根据模式与难度生成顶部标题文案
     final String modeTitle = _board.isDarkMode
         ? '暗象棋'
         : (widget.isPvP
@@ -636,11 +674,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
         title: const Text('中国象棋'),
         centerTitle: true,
         actions: [
+          // 重新开始按钮
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: '重新开始',
             onPressed: _resetGame,
           ),
+          // 悔棋按钮（无历史走法时禁用）
           ElevatedButton.icon(
             onPressed: _board.history.isEmpty ? null : _undo,
             icon: const Icon(Icons.undo),
@@ -714,7 +754,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
             ),
           ),
 
-          // 棋盘区域
+          // 棋盘区域：保持 9:10 比例，使用 GestureDetector 捕获点击，CustomPaint 绘制
           Expanded(
             child: Center(
               child: AspectRatio(
@@ -732,6 +772,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       return GestureDetector(
+                        // 暗棋与普通模式使用不同的点击处理逻辑
                         onTapDown: (details) =>
                         _board.isDarkMode
                             ? _handleDarkTap(details, context)
