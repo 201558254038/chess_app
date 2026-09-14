@@ -37,19 +37,26 @@ android {
         }
     }
     // 自动重命名输出的 APK 文件名，带上版本号
-    applicationVariants.all { variant ->
-        variant.outputs.all { output ->
-            // 获取项目名称（或直接硬编码写死，如 "chess_app"）
-            def primaryOutput = output . outputFile
-                    if (primaryOutput != null && primaryOutput.name.endsWith('.apk')) {
-                        // 读取当前版本名称 (1.0.1) 和 版本号 (2)
-                        def vName = variant . versionName
-                                def vCode = variant . versionCode
-                                def buildType = variant . buildType . name
+    // AGP 9.x 移除了 VariantOutput.outputFileName，通过 task doLast 在打包后重命名
+    applicationVariants.all {
+        val vName = versionName
+        val vCode = versionCode
+        val bType = buildType.name
+        val variantName = name
+        val capName = variantName.replaceFirstChar { it.uppercase() }
 
-                                // 自定义文件名格式：应用名-v版本名+版本号-打包类型.apk
-                                outputFileName = "chess_app-v${vName}+${vCode}-${buildType}.apk"
+        tasks.named("assemble$capName").configure {
+            doLast {
+                val apkDir = project.layout.buildDirectory.dir("outputs/apk/$variantName").get().asFile
+                if (apkDir.exists()) {
+                    apkDir.listFiles()?.filter {
+                        it.name.endsWith(".apk") && !it.name.startsWith("chess_app-")
+                    }?.forEach { apk ->
+                        val newName = "chess_app-v${vName}+${vCode}-${bType}.apk"
+                        apk.renameTo(File(apk.parentFile, newName))
                     }
+                }
+            }
         }
     }
 }
