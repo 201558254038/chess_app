@@ -27,6 +27,7 @@ class ChessBoard {
   final List<MoveRecord> history = [];
   final List<ChessPiece> eatenRedPieces = [];
   final List<ChessPiece> eatenBlackPieces = [];
+  final List<String> _positionKeyHistory = [];
 
   ChessBoard({this.mode = GameMode.normal}) {
     initBoard();
@@ -41,12 +42,14 @@ class ChessBoard {
       }
     }
     history.clear();
+    _positionKeyHistory.clear();
 
     if (mode == GameMode.dark) {
       _initDarkBoard();
     } else {
       _initNormalBoard();
     }
+    _positionKeyHistory.add(computePositionKey());
   }
 
   void _initNormalBoard() {
@@ -353,6 +356,7 @@ class ChessBoard {
     pieces[toRow][toCol] = fromPiece;
     pieces[fromRow][fromCol] = null;
     lastMove = move;
+    _positionKeyHistory.add(computePositionKey());
   }
 
   bool undoMove() {
@@ -388,6 +392,9 @@ class ChessBoard {
     } else {
       lastMove = null;
     }
+    if (_positionKeyHistory.isNotEmpty) {
+      _positionKeyHistory.removeLast();
+    }
 
     return true;
   }
@@ -397,6 +404,28 @@ class ChessBoard {
     lastMove = null;
     eatenRedPieces.clear();
     eatenBlackPieces.clear();
+  }
+
+  String computePositionKey() {
+    StringBuffer sb = StringBuffer();
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = pieces[r][c];
+        if (p == null) {
+          sb.write('0,');
+        } else {
+          sb.write('${p.type.index}${p.color.index}${p.revealed ? 1 : 0},');
+        }
+      }
+    }
+    return sb.toString();
+  }
+
+  List<String> getRecentPositionKeys(int count) {
+    if (_positionKeyHistory.isEmpty) return [];
+    int start = _positionKeyHistory.length - count;
+    if (start < 0) start = 0;
+    return _positionKeyHistory.sublist(start);
   }
 
   bool isKingInCheck(ChessColor color) {

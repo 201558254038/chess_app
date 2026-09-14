@@ -80,9 +80,24 @@ class ChessAI {
     int alpha = -9999999;
     int beta = 9999999;
 
+    Set<String> visitedPositions = {};
+    visitedPositions.add(board.computePositionKey());
+    visitedPositions.addAll(board.getRecentPositionKeys(8));
+
     _sortMoves(board, allMoves);
 
     for (var move in allMoves) {
+      int reversalPenalty = 0;
+      if (board.history.length >= 2) {
+        final aiPrevMove = board.history[board.history.length - 2].move;
+        if (move.from.x == aiPrevMove.to.x &&
+            move.from.y == aiPrevMove.to.y &&
+            move.to.x == aiPrevMove.from.x &&
+            move.to.y == aiPrevMove.from.y) {
+          reversalPenalty = 500;
+        }
+      }
+
       final movingPiece = board.pieces[move.from.x][move.from.y]!;
       final targetBackup = board.pieces[move.to.x][move.to.y];
       final wasRevealed = movingPiece.revealed;
@@ -100,7 +115,15 @@ class ChessAI {
         }
       }
 
-      int score = _minimax(board, depth - 1, alpha, beta, false, aiColor);
+      int score = _minimax(
+          board,
+          depth - 1,
+          alpha,
+          beta,
+          false,
+          aiColor,
+          visitedPositions);
+      score -= reversalPenalty;
 
       board.pieces[move.from.x][move.from.y] = movingPiece;
       board.pieces[move.to.x][move.to.y] = targetBackup;
@@ -121,7 +144,11 @@ class ChessAI {
       int alpha,
       int beta,
       bool isMaximizing,
-      ChessColor aiColor,) {
+      ChessColor aiColor,
+      Set<String> visitedPositions,) {
+    String posKey = board.computePositionKey();
+    if (visitedPositions.contains(posKey)) return 0;
+
     ChessColor currentTurn = isMaximizing
         ? aiColor
         : (aiColor == ChessColor.red ? ChessColor.black : ChessColor.red);
@@ -140,8 +167,17 @@ class ChessAI {
     }
 
     if (depth == 0) {
-      return _quiescenceSearch(board, alpha, beta, isMaximizing, aiColor, 3);
+      return _quiescenceSearch(
+          board,
+          alpha,
+          beta,
+          isMaximizing,
+          aiColor,
+          3,
+          visitedPositions);
     }
+
+    visitedPositions.add(posKey);
 
     _sortMoves(board, moves);
 
@@ -166,7 +202,14 @@ class ChessAI {
           }
         }
 
-        int eval = _minimax(board, depth - 1, alpha, beta, false, aiColor);
+        int eval = _minimax(
+            board,
+            depth - 1,
+            alpha,
+            beta,
+            false,
+            aiColor,
+            visitedPositions);
 
         board.pieces[move.from.x][move.from.y] = movingPiece;
         board.pieces[move.to.x][move.to.y] = backup;
@@ -176,6 +219,7 @@ class ChessAI {
         alpha = max(alpha, maxEval);
         if (beta <= alpha) break;
       }
+      visitedPositions.remove(posKey);
       return maxEval;
     } else {
       int minEval = 9999999;
@@ -198,7 +242,14 @@ class ChessAI {
           }
         }
 
-        int eval = _minimax(board, depth - 1, alpha, beta, true, aiColor);
+        int eval = _minimax(
+            board,
+            depth - 1,
+            alpha,
+            beta,
+            true,
+            aiColor,
+            visitedPositions);
 
         board.pieces[move.from.x][move.from.y] = movingPiece;
         board.pieces[move.to.x][move.to.y] = backup;
@@ -208,6 +259,7 @@ class ChessAI {
         beta = min(beta, minEval);
         if (beta <= alpha) break;
       }
+      visitedPositions.remove(posKey);
       return minEval;
     }
   }
@@ -219,19 +271,31 @@ class ChessAI {
       int beta,
       bool isMaximizing,
       ChessColor aiColor,
-      int qDepth,) {
+      int qDepth,
+      Set<String> visitedPositions,) {
+    String posKey = board.computePositionKey();
+    if (visitedPositions.contains(posKey)) return 0;
+
     int standPat = evaluateBoard(board, aiColor);
 
     // 达到静态搜索上限，直接返回评估分，不再向下深入
     if (qDepth <= 0) return standPat;
 
+    visitedPositions.add(posKey);
+
     if (isMaximizing) {
-      if (standPat >= beta) return beta;
+      if (standPat >= beta) {
+        visitedPositions.remove(posKey);
+        return beta;
+      }
       if (standPat > alpha) alpha = standPat;
 
       ChessColor currentTurn = aiColor;
       List<Move> captureMoves = _getOnlyCaptureMoves(board, currentTurn);
-      if (captureMoves.isEmpty) return alpha;
+      if (captureMoves.isEmpty) {
+        visitedPositions.remove(posKey);
+        return alpha;
+      }
 
       _sortMoves(board, captureMoves);
 
@@ -255,25 +319,41 @@ class ChessAI {
         }
 
         int score = _quiescenceSearch(
-            board, alpha, beta, false, aiColor, qDepth - 1);
+            board,
+            alpha,
+            beta,
+            false,
+            aiColor,
+            qDepth - 1,
+            visitedPositions);
 
         board.pieces[move.from.x][move.from.y] = movingPiece;
         board.pieces[move.to.x][move.to.y] = backup;
         movingPiece.revealed = wasRevealed;
 
-        if (score >= beta) return beta;
+        if (score >= beta) {
+          visitedPositions.remove(posKey);
+          return beta;
+        }
         if (score > alpha) alpha = score;
       }
+      visitedPositions.remove(posKey);
       return alpha;
     } else {
-      if (standPat <= alpha) return alpha;
+      if (standPat <= alpha) {
+        visitedPositions.remove(posKey);
+        return alpha;
+      }
       if (standPat < beta) beta = standPat;
 
       ChessColor currentTurn = aiColor == ChessColor.red
           ? ChessColor.black
           : ChessColor.red;
       List<Move> captureMoves = _getOnlyCaptureMoves(board, currentTurn);
-      if (captureMoves.isEmpty) return beta;
+      if (captureMoves.isEmpty) {
+        visitedPositions.remove(posKey);
+        return beta;
+      }
 
       _sortMoves(board, captureMoves);
 
@@ -297,15 +377,25 @@ class ChessAI {
         }
 
         int score = _quiescenceSearch(
-            board, alpha, beta, true, aiColor, qDepth - 1);
+            board,
+            alpha,
+            beta,
+            true,
+            aiColor,
+            qDepth - 1,
+            visitedPositions);
 
         board.pieces[move.from.x][move.from.y] = movingPiece;
         board.pieces[move.to.x][move.to.y] = backup;
         movingPiece.revealed = wasRevealed;
 
-        if (score <= alpha) return alpha;
+        if (score <= alpha) {
+          visitedPositions.remove(posKey);
+          return alpha;
+        }
         if (score < beta) beta = score;
       }
+      visitedPositions.remove(posKey);
       return beta;
     }
   }
