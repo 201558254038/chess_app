@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'chess_ai.dart';
 import 'chess_board.dart';
 import 'chess_model.dart';
+import 'services/sound_service.dart';
 import 'widgets/chess_board_widget.dart';
 import 'widgets/chess_grid_painter.dart';
 
@@ -282,8 +283,14 @@ class _ChessGamePageState extends State<ChessGamePage> {
   @override
   void initState() {
     super.initState();
-    // 根据配置的游戏模式初始化棋盘
     _board = ChessBoard(mode: widget.gameMode);
+    SoundService.init();
+  }
+
+  @override
+  void dispose() {
+    SoundService.dispose();
+    super.dispose();
   }
 
   /// 检查游戏是否结束并弹出胜负对话框
@@ -403,6 +410,23 @@ class _ChessGamePageState extends State<ChessGamePage> {
     });
   }
 
+  /// 走子后播放对应的音效
+  void _afterMove() {
+    final lastRecord = _board.history.last;
+
+    if (lastRecord.eatenPiece != null) {
+      SoundService.playCapture();
+    } else {
+      SoundService.playMove();
+    }
+
+    if (_isGameOver) {
+      SoundService.playCheckmate();
+    } else if (_board.isKingInCheck(_currentTurn)) {
+      SoundService.playCheck();
+    }
+  }
+
   /// 将触摸坐标解析为棋盘行列，返回 (row, col) 或 null
   /// 通过计算触摸点到最近棋盘点的距离，判断是否落在有效棋子范围内
   Point<int>? _parseBoardPosition(Offset localPosition, Size size) {
@@ -479,6 +503,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _currentTurn =
         _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red;
         _checkGameOver();
+        _afterMove();
         return;
       }
 
@@ -574,8 +599,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
                 .red;
 
             _checkGameOver();
+            _afterMove();
 
-            // 人机模式下，轮到 AI 时延迟触发 AI 走棋
             if (!_isGameOver) {
               if (!widget.isPvP && _currentTurn == ChessColor.black) {
                 Future.delayed(const Duration(milliseconds: 300), () {
@@ -603,9 +628,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
     if (aiMove != null) {
       setState(() {
         _board.makeMove(aiMove.from.x, aiMove.from.y, aiMove.to.x, aiMove.to.y);
-        _currentTurn = ChessColor.red; // AI 走完，轮到玩家（红方）
+        _currentTurn = ChessColor.red;
 
         _checkGameOver();
+        _afterMove();
       });
     }
   }

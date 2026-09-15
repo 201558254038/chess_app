@@ -10,6 +10,8 @@ import 'chess_model.dart';
 
 /// 棋盘与棋子的 CustomPainter 绘制器
 /// 负责绘制棋盘网格、九宫格、棋子、选中高亮、合法走法提示、被吃棋子等
+/// 已经被widgets下面的分层棋盘所替代
+///
 class BoardPainter extends CustomPainter {
   final ChessBoard board; // 棋盘数据
   final Point<int>? selectedPoint; // 当前选中的棋子坐标
