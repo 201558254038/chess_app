@@ -35,6 +35,15 @@ class ChessBoard {
   final List<ChessPiece> eatenBlackPieces = []; // 被吃掉的黑方棋子列表
   final List<String> _positionKeyHistory = []; // 历史局面哈希，用于 AI 避免重复局面
 
+  /// 快照还原盘的手数偏移：真实对局盘为 0（history 完整）；AI 搜索盘
+  /// 仅还原最近 2 步走法，用该偏移补回真实手数，供开局抖动/出子激励
+  /// 等按手数门控的逻辑使用（见 [plyCount]）
+  int plyOffset = 0;
+
+  /// 全局累计手数（半步数）：门控“开局阶段”类逻辑的唯一权威来源；
+  /// 切勿在 AI 门控中直接用 history.length（快照盘只有 2 步）
+  int get plyCount => plyOffset + history.length;
+
   /// 构造函数，根据模式初始化棋盘
   ChessBoard({this.mode = GameMode.normal}) {
     initBoard();
@@ -663,6 +672,7 @@ class ChessBoard {
     required List<int> pieceData,
     required List<int> recentMoveData,
     required List<String> positionKeys,
+    int? gamePly,
   }) {
     final board = ChessBoard._blank(mode: mode);
 
@@ -682,6 +692,7 @@ class ChessBoard {
     }
 
     // 还原最近走法历史与 lastMove（AI 的来回走惩罚逻辑依赖 history 倒数第 2 步）
+    int restored = 0;
     if (recentMoveData.length == 8) {
       for (int k = 0; k < 2; k++) {
         final o = k * 4;
@@ -694,7 +705,16 @@ class ChessBoard {
         Move(from: Point<int>(fr, fc), to: Point<int>(tr, tc));
         board.history.add(MoveRecord(move: move));
         board.lastMove = move;
+        restored++;
       }
+    }
+
+    // 还原本局真实手数：搜索盘 history 仅含最近 2 步，开局抖动/
+    // 出子激励等按手数门控的逻辑需要全局手数（已踩坑：快照盘
+    // history.length≤2 使“开局”门控在中残局永久开启）
+    if (gamePly != null) {
+      board.plyOffset = gamePly - restored;
+      if (board.plyOffset < 0) board.plyOffset = 0;
     }
 
     // 还原局面键历史（AI 重复局面检测依赖）

@@ -4,6 +4,7 @@
 
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'chess_ai.dart';
@@ -11,6 +12,7 @@ import 'chess_board.dart';
 import 'chess_model.dart';
 import 'services/ai_engine_service.dart';
 import 'services/sound_service.dart';
+import 'widgets/ai_log_sheet.dart';
 import 'widgets/chess_board_widget.dart';
 import 'widgets/chess_grid_painter.dart';
 
@@ -731,6 +733,18 @@ class _ChessGamePageState extends State<ChessGamePage> {
         title: const Text('中国象棋'),
         centerTitle: true,
         actions: [
+          // AI 日志开关：弹出搜索日志面板（仅 debug/profile 模式显示，正式版自动隐藏）
+          if (!kReleaseMode)
+            IconButton(
+              icon: const Icon(Icons.receipt_long),
+              tooltip: 'AI 日志',
+              onPressed: () =>
+                  showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (context) => const AiLogSheet(),
+                  ),
+            ),
           // 重新开始按钮
           IconButton(
             icon: const Icon(Icons.refresh),

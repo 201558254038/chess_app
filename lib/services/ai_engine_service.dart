@@ -2,7 +2,8 @@
 // 将 AI 搜索放入独立 Isolate 执行，避免阻塞 UI 线程；
 // Isolate 入口为顶层函数（Android release 模式要求），
 // 传参只使用棋盘快照（纯 int/String），并带超时与主线程降级兜底，
-// 保证任何异常下 AI 都能正常走棋。
+// 保证任何异常下 AI 都能正常走棋；
+// 后台搜索日志随结果带回主线程，存入应用内 AiLog 缓冲供日志面板显示。
 
 import 'dart:async';
 import 'dart:isolate';
@@ -13,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import '../chess_ai.dart';
 import '../chess_board.dart';
 import '../chess_model.dart';
+import 'ai_log.dart';
 
 /// 传给后台 Isolate 的搜索请求（全部为可安全拷贝的简单类型）
 class AiSearchRequest {
@@ -24,6 +26,7 @@ class AiSearchRequest {
   final int maxDepth; // 迭代加深的最大深度
   final int timeLimitMs; // 整次走棋的硬性时间预算（毫秒）
   final int seed; // 随机种子（同分走法随机选择）
+  final int gamePly; // 本局真实手数（快照盘 history 仅 2 步，供开局门控还原）
 
   AiSearchRequest({
     required this.mode,
@@ -34,6 +37,7 @@ class AiSearchRequest {
     required this.maxDepth,
     required this.timeLimitMs,
     required this.seed,
+    required this.gamePly,
   });
 }
 
@@ -51,14 +55,18 @@ class AiSearchRequest {
   }
 }
 
-/// Isolate 顶层入口函数：还原棋盘快照 → 限时搜索 → 返回走法坐标
+/// Isolate 顶层入口函数：还原棋盘快照 → 限时搜索 → 返回 [走法编码, 日志...]
 /// 必须是顶层函数，不能是闭包/成员方法，否则 Android release 模式下会静默失败
-List<int>? _runAiSearch(AiSearchRequest req) {
+List<String>? _runAiSearch(AiSearchRequest req) {
+  // 后台 Isolate 内存独立，日志不会自己出现在主线程：
+  // 传入收集列表由引擎逐条写入，随搜索结果一起带回主线程显示
+  final logs = <String>[];
   final board = ChessBoard.fromSnapshot(
     mode: req.mode,
     pieceData: req.pieceData,
     recentMoveData: req.recentMoveData,
     positionKeys: req.positionKeys,
+    gamePly: req.gamePly,
   );
   final aiColor = ChessColor.values[req.aiColorIndex];
   final move = ChessAI.getBestMoveTimed(
@@ -66,10 +74,15 @@ List<int>? _runAiSearch(AiSearchRequest req) {
     aiColor,
     maxDepth: req.maxDepth,
     timeLimitMs: req.timeLimitMs,
+    logSink: logs,
     rng: Random(req.seed),
   );
-  if (move == null) return null;
-  return [move.from.x, move.from.y, move.to.x, move.to.y];
+  // 首行为走法编码（M,起x,起y,终x,终y / M,- 表示无走法），其余为搜索日志；
+  // 跨 Isolate 只传纯字符串列表，兼容安全
+  final encoded = move == null
+      ? 'M,-'
+      : 'M,${move.from.x},${move.from.y},${move.to.x},${move.to.y}';
+  return [encoded, ...logs];
 }
 
 /// 异步计算 AI 走法（对外主入口）
@@ -90,29 +103,36 @@ Future<Move?> thinkAiMove(
     maxDepth: maxDepth,
     timeLimitMs: timeLimitMs,
     seed: Random().nextInt(0x7FFFFFFF),
+    gamePly: board.plyCount,
   );
 
-  List<int>? result;
+  List<String>? raw;
   try {
     if (kIsWeb) {
       // Web 平台（dart2js/wasm）不支持 dart:isolate：
       // 用 Future() 把搜索排入主线程任务队列，让当前帧先渲染完成，
       // 再在主线程执行同一套限时迭代加深搜索（搜索期间 UI 可能短暂停顿）
-      result = await Future(() => _runAiSearch(req));
+      raw = await Future(() => _runAiSearch(req));
     } else {
       // 移动端/桌面端：在独立 Isolate 中搜索，外层加超时保护（预留 Isolate 启动与拷贝开销）
-      result = await Isolate.run(() => _runAiSearch(req))
+      raw = await Isolate.run(() => _runAiSearch(req))
           .timeout(Duration(milliseconds: timeLimitMs + 8000));
     }
   } catch (e, s) {
     // 任何异常/超时都不允许 AI 静止：输出日志后降级为主线程浅层同步搜索
     debugPrint('AI search error: $e\n$s');
+    AiLog.instance.appendAll(['[AI] 搜索异常: $e（已降级简单深度搜索）']);
     return ChessAI.getBestMove(board, aiColor, difficulty: AIDifficulty.easy);
   }
 
-  if (result == null) return null;
+  if (raw == null || raw.isEmpty) return null;
+  // 把后台带回的搜索日志存入应用内缓冲（控制台输出已由引擎 _log 在产生处完成）
+  AiLog.instance.appendAll(raw.skip(1));
+  // 解析首行走法编码
+  final code = raw.first.split(',');
+  if (code.length < 5 || code[1] == '-') return null;
   return Move(
-    from: Point<int>(result[0], result[1]),
-    to: Point<int>(result[2], result[3]),
+    from: Point<int>(int.parse(code[1]), int.parse(code[2])),
+    to: Point<int>(int.parse(code[3]), int.parse(code[4])),
   );
 }
