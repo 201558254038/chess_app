@@ -259,8 +259,8 @@ class ChessAI {
     int beta = 9999999; // Alpha-Beta 剪枝的上界
 
     // 记录已访问的局面，避免循环重复
-    Set<String> visitedPositions = {};
-    visitedPositions.add(board.computePositionKey());
+    Set<int> visitedPositions = {};
+    visitedPositions.add(board.computeHash());
     visitedPositions.addAll(board.getRecentPositionKeys(8));
 
     // 按吃子价值排序走法，提高剪枝效率
@@ -342,12 +342,12 @@ class ChessAI {
   /// TT A/B 对比开关：置 false 可验证“有表/无表首着是否一致”
   static const bool useTT = true;
   static const int _ttMaxEntries = 200000; // 容量上限：防长时间搜索在手机上内存膨胀
-  static Map<String, _TTEntry>? _tt; // 当前搜索的置换表（null 表示未启用）
+  static Map<int, _TTEntry>? _tt; // 当前搜索的置换表（null 表示未启用）
   static int _nodesSearched = 0; // 搜索节点计数（性能观察日志用）
 
   /// 将 _minimax 结果写入置换表；key 为 null（表未启用或叶子节点）
   /// 或搜索已超时（结果不完整，存表会污染）时跳过；同局面保留更深的结果
-  static void _ttStore(String? key, int depth, int score, int flag) {
+  static void _ttStore(int? key, int depth, int score, int flag) {
     if (key == null || _tt == null || _timeUp) return;
     if (_tt!.length >= _ttMaxEntries) _tt!.clear(); // 容量保护：整表清空
     final old = _tt![key];
@@ -386,7 +386,7 @@ class ChessAI {
       ..start();
     _timeBudgetMs = timeLimitMs;
     _timeUp = false;
-    _tt = useTT ? <String, _TTEntry>{} : null; // 每次走棋独立建表
+    _tt = useTT ? <int, _TTEntry>{} : null; // 每次走棋独立建表
     _nodesSearched = 0;
     _logSink = logSink; // 启用日志收集（随结果带回主线程，供应用内日志面板显示）
 
@@ -439,8 +439,8 @@ class ChessAI {
     int beta = 9999999; // 根节点上界恒为正无穷
 
     // 记录已访问的局面，避免循环重复
-    Set<String> visitedPositions = {};
-    visitedPositions.add(board.computePositionKey());
+    Set<int> visitedPositions = {};
+    visitedPositions.add(board.computeHash());
     visitedPositions.addAll(board.getRecentPositionKeys(8));
 
     // 按吃子价值排序走法，提高剪枝效率
@@ -569,7 +569,7 @@ class ChessAI {
       int beta,
       bool isMaximizing,
       ChessColor aiColor,
-      Set<String> visitedPositions,) {
+      Set<int> visitedPositions,) {
     // 确定当前走棋方（行棋方信息同时供超时评估的挂兵判定使用）
     ChessColor currentTurn = isMaximizing
         ? aiColor
@@ -579,14 +579,14 @@ class ChessAI {
     if (_isTimeUp()) return evaluateBoard(board, aiColor, mover: currentTurn);
     _nodesSearched++;
 
-    String posKey = board.computePositionKey();
+    int posKey = board.computeHash();
     if (visitedPositions.contains(posKey)) return 0; // 重复局面返回 0
 
     // —— 置换表查表：同局面同边已按更深/相等层次搜过时直接复用 ——
     // 表内值可能是剪枝产生的边界值而非精确值，按标志位作用于搜索窗口；
     // 键包含行棋方（R/B）：同一堆棋子摆放、不同轮走方，分值不可混用
     final ttKey = (_tt != null && useTT && depth > 0)
-        ? '$posKey${isMaximizing ? 'R' : 'B'}'
+        ? posKey * 2 + (isMaximizing ? 1 : 0)
         : null;
     if (ttKey != null) {
       final entry = _tt![ttKey];
@@ -750,7 +750,7 @@ class ChessAI {
       bool isMaximizing,
       ChessColor aiColor,
       int qDepth,
-      Set<String> visitedPositions,) {
+      Set<int> visitedPositions,) {
     // 本节点行棋方（isMaximizing 与 AI 方严格对应）
     final mover = isMaximizing
         ? aiColor
@@ -760,7 +760,7 @@ class ChessAI {
     if (_isTimeUp()) return evaluateBoard(board, aiColor, mover: mover);
     _nodesSearched++;
 
-    String posKey = board.computePositionKey();
+    int posKey = board.computeHash();
     if (visitedPositions.contains(posKey)) return 0;
 
     // 计算当前局面的静态评估分（不做任何搜索）

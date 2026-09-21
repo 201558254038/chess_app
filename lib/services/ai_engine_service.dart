@@ -21,7 +21,7 @@ class AiSearchRequest {
   final GameMode mode; // 游戏模式（普通/暗棋）
   final List<int> pieceData; // 棋子网格快照
   final List<int> recentMoveData; // 最近两步走法快照
-  final List<String> positionKeys; // 最近局面键列表（重复局面检测）
+  final List<int> positionKeys; // 最近局面键列表（48 位整数哈希，重复局面检测）
   final int aiColorIndex; // AI 阵营（ChessColor.index）
   final int maxDepth; // 迭代加深的最大深度
   final int timeLimitMs; // 整次走棋的硬性时间预算（毫秒）

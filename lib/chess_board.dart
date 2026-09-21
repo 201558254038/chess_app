@@ -33,7 +33,7 @@ class ChessBoard {
   final List<MoveRecord> history = []; // 历史走法记录栈，用于悔棋
   final List<ChessPiece> eatenRedPieces = []; // 被吃掉的红方棋子列表
   final List<ChessPiece> eatenBlackPieces = []; // 被吃掉的黑方棋子列表
-  final List<String> _positionKeyHistory = []; // 历史局面哈希，用于 AI 避免重复局面
+  final List<int> _positionKeyHistory = []; // 历史局面哈希（48 位整数），用于 AI 避免重复局面
 
   /// 快照还原盘的手数偏移：真实对局盘为 0（history 完整）；AI 搜索盘
   /// 仅还原最近 2 步走法，用该偏移补回真实手数，供开局抖动/出子激励
@@ -73,7 +73,7 @@ class ChessBoard {
       _initNormalBoard();
     }
     // 记录初始局面的哈希
-    _positionKeyHistory.add(computePositionKey());
+    _positionKeyHistory.add(computeHash());
   }
 
   /// 普通模式初始化：按传统中国象棋开局布置双方棋子
@@ -427,7 +427,7 @@ class ChessBoard {
     pieces[toRow][toCol] = fromPiece;
     pieces[fromRow][fromCol] = null;
     lastMove = move; // 记录上一步走法（用于高亮绘制）
-    _positionKeyHistory.add(computePositionKey()); // 记录局面哈希
+    _positionKeyHistory.add(computeHash()); // 记录局面哈希
   }
 
   /// 撤销上一步走法，还原棋盘状态
@@ -501,20 +501,156 @@ class ChessBoard {
     return sb.toString();
   }
 
+  /// 局面哈希的模数 2^48（用字面量，避免 1<<48 在 Web 的 32 位位运算下越界）；
+  /// 48 位 < 2^53，JS double 与 Dart VM int 都能精确表示，两端一致
+  static const int _posHashMod = 281474976710656;
+
+  /// Zobrist 随机数表（48 位值）：索引 = (格 0..89) * 28 + 棋种索引，
+  /// 棋种索引 = ((类型.index*2 + 阵营.index)*2 + 是否翻面)，共 7*2*2=28 种。
+  /// 固定种子生成，保证跨 Isolate、跨平台每次一致（否则哈希无意义）
+  static final List<int> _zobTable = _buildZobTable();
+
+  static List<int> _buildZobTable() {
+    final rnd = Random(0x5EEDBEEF); // 固定种子：跨端可复现
+    final t = List<int>.filled(90 * 28, 0);
+    for (int i = 0; i < t.length; i++) {
+      // 两个 24 位随机拼成 <2^48（纯乘加，不用位运算，Web/VM 一致）
+      t[i] = (rnd.nextInt(16777216) * 16777216 + rnd.nextInt(16777216)) %
+          _posHashMod;
+    }
+    return t;
+  }
+
+  /// 无状态重算当前局面的 48 位整数哈希（取代旧的 ~270 字符 String 键）。
+  /// 信息集与 computePositionKey 严格一致（每格真实 type+color+revealed），
+  /// 故重复/置换的划分与旧实现相同（仅差异极小的碰撞）；每节点扫 90 格，
+  /// 与旧实现同阶，但彻底消除 String 分配与 String 哈希的 GC 开销
+  int computeHash() {
+    int h = 0;
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = pieces[r][c];
+        if (p == null) continue;
+        final idx = (r * 9 + c) * 28 +
+            ((p.type.index * 2 + p.color.index) * 2 + (p.revealed ? 1 : 0));
+        h = (h + _zobTable[idx]) % _posHashMod;
+      }
+    }
+    return h;
+  }
+
   /// 获取最近 count 步的局面哈希列表（用于 AI 检测重复局面）
-  List<String> getRecentPositionKeys(int count) {
+  List<int> getRecentPositionKeys(int count) {
     if (_positionKeyHistory.isEmpty) return [];
     int start = _positionKeyHistory.length - count;
     if (start < 0) start = 0;
     return _positionKeyHistory.sublist(start);
   }
 
+  /// 马的 8 个“相对被攻击格”偏移（用于反向定位能攻到目标格的马）
+  static const List<List<int>> _knightAttackOffsets = [
+    [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+    [1, -2], [1, 2], [2, -1], [2, 1],
+  ];
+
+  /// 直线四向（车/炮的攻击方向）
+  static const List<List<int>> _orthogonalDirs = [
+    [-1, 0], [1, 0], [0, -1], [0, 1],
+  ];
+
+  /// 斜线四向（士/象的攻击方向）
+  static const List<List<int>> _diagonalDirs = [
+    [-1, -1], [-1, 1], [1, -1], [1, 1],
+  ];
+
+  /// 判断格 (tr,tc) 是否被 attacker 颜色的棋子攻击（反向射线扫描）。
+  /// 语义与“是否存在 attacker 方非将棋子能走到 (tr,tc)”严格等价：
+  /// 依次排查 兵→马→直线(车/炮)→斜线(士/象)，命中即短路返回；
+  /// 开销仅约 O(方向×每方向步数)，取代原先“遍历全盘敌子逐一 isValidMove”的
+  /// O(90×走法生成)（被 _filterSafeMoves 每步调用，是搜索每节点最大热点）。
+  /// 暗棋暗子按 getEffectiveType/getEffectiveColor 判定（与 isValidMove 口径一致）；
+  /// 真实类型为将/帅的棋子不参与（与原 isKingInCheck 的 king continue 一致），
+  /// 将帅照面另由 areKingsFacingEachOther 判定。
+  bool _isSquareAttackedBy(int tr, int tc, ChessColor attacker) {
+    // (rr,cc) 处是否为 attacker 方、生效类型恰为 type 的棋子（排除真将/帅）
+    bool foe(int rr, int cc, ChessType type) {
+      if (rr < 0 || rr > 9 || cc < 0 || cc > 8) return false;
+      final p = pieces[rr][cc];
+      if (p == null) return false;
+      if (p.type == ChessType.king) return false; // 将/帅不参与将军检测
+      if (p.getEffectiveColor(mode, rr) != attacker) return false;
+      return p.getEffectiveType(mode) == type;
+    }
+
+    // 1. 兵：正后方的敌兵可攻击；已过河的敌兵还可横向攻击
+    //    （黑兵行号递增方向前进，红兵递减）
+    if (attacker == ChessColor.black) {
+      if (foe(tr - 1, tc, ChessType.pawn)) return true;
+      if (tr >= 5 &&
+          (foe(tr, tc - 1, ChessType.pawn) ||
+              foe(tr, tc + 1, ChessType.pawn))) {
+        return true;
+      }
+    } else {
+      if (foe(tr + 1, tc, ChessType.pawn)) return true;
+      if (tr <= 4 &&
+          (foe(tr, tc - 1, ChessType.pawn) ||
+              foe(tr, tc + 1, ChessType.pawn))) {
+        return true;
+      }
+    }
+
+    // 2. 马：反查 8 个马位，马腿（朝目标方向的第一步）未被堵则攻击成立
+    for (final d in _knightAttackOffsets) {
+      final hr = tr + d[0],
+          hc = tc + d[1];
+      if (!foe(hr, hc, ChessType.knight)) continue;
+      final legR = hr + (d[0].abs() == 2 ? -d[0].sign : 0);
+      final legC = hc + (d[1].abs() == 2 ? -d[1].sign : 0);
+      if (pieces[legR][legC] == null) return true;
+    }
+
+    // 3. 直线四向：第一个子若是敌车 → 被攻击；
+    //    借第一个子当炮架，第二个子若是敌炮 → 被攻击
+    for (final d in _orthogonalDirs) {
+      int rr = tr + d[0],
+          cc = tc + d[1];
+      while (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+          pieces[rr][cc] == null) {
+        rr += d[0];
+        cc += d[1];
+      }
+      if (rr < 0 || rr > 9 || cc < 0 || cc > 8) continue;
+      if (foe(rr, cc, ChessType.rook)) return true;
+      rr += d[0];
+      cc += d[1];
+      while (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+          pieces[rr][cc] == null) {
+        rr += d[0];
+        cc += d[1];
+      }
+      if (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+          foe(rr, cc, ChessType.cannon)) {
+        return true;
+      }
+    }
+
+    // 4. 斜线：紧邻敌士、隔眼敌象（象眼即中点格，位置合法时眼格必在界内）
+    for (final d in _diagonalDirs) {
+      if (foe(tr + d[0], tc + d[1], ChessType.advisor)) return true;
+      if (foe(tr + 2 * d[0], tc + 2 * d[1], ChessType.elephant) &&
+          pieces[tr + d[0]][tc + d[1]] == null) return true;
+    }
+    return false;
+  }
+
   /// 判断指定颜色的将/帅是否被将军
-  /// 遍历所有敌方棋子，检查是否能直接攻击到将/帅的位置
+  /// 先定位将/帅（一次全盘扫描），再做反向射线攻击检测；
+  /// 与旧实现“遍历全盘敌子逐一 isValidMove”结果严格等价，但快一个量级
   bool isKingInCheck(ChessColor color) {
     // 先找到指定颜色将/帅的位置
     Point<int>? kingPos;
-    for (int r = 0; r < 10; r++) {
+    for (int r = 0; r < 10 && kingPos == null; r++) {
       for (int c = 0; c < 9; c++) {
         final p = pieces[r][c];
         if (p != null && p.type == ChessType.king && p.color == color) {
@@ -523,33 +659,12 @@ class ChessBoard {
         }
       }
     }
-
     if (kingPos == null) return false;
 
-    // 遍历所有棋子，检查敌方棋子是否能走到将/帅位置
-    for (int r = 0; r < 10; r++) {
-      for (int c = 0; c < 9; c++) {
-        final piece = pieces[r][c];
-        if (piece == null) continue;
-        if (piece.type == ChessType.king) continue; // 将/帅不参与将军检测
-
-        // 判断是否为敌方棋子
-        bool isEnemy;
-        if (isDarkMode && !piece.revealed) {
-          // 暗棋暗子按半场判断敌友
-          isEnemy = (color == ChessColor.red) ? (r <= 4) : (r >= 5);
-        } else {
-          isEnemy = piece.color != color;
-        }
-
-        // 如果敌方棋子能合法走到将/帅位置，则被将军
-        if (isEnemy && isValidMove(r, c, kingPos.x, kingPos.y)) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+    // 从将/帅格反向判断是否被“对方颜色”棋子攻击
+    final foeColor =
+    color == ChessColor.red ? ChessColor.black : ChessColor.red;
+    return _isSquareAttackedBy(kingPos.x, kingPos.y, foeColor);
   }
 
   /// 获取某个棋子的所有安全合法走法
@@ -663,7 +778,7 @@ class ChessBoard {
   }
 
   /// 获取最近 count 步的局面键列表（供快照传输）
-  List<String> snapshotPositionKeys([int count = 10]) =>
+  List<int> snapshotPositionKeys([int count = 10]) =>
       getRecentPositionKeys(count);
 
   /// 从快照还原一个仅供 AI 搜索使用的棋盘副本（不触发 initBoard）
@@ -671,7 +786,7 @@ class ChessBoard {
     required GameMode mode,
     required List<int> pieceData,
     required List<int> recentMoveData,
-    required List<String> positionKeys,
+    required List<int> positionKeys,
     int? gamePly,
   }) {
     final board = ChessBoard._blank(mode: mode);
