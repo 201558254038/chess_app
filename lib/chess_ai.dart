@@ -346,13 +346,16 @@ class ChessAI {
   static int _nodesSearched = 0; // 搜索节点计数（性能观察日志用）
 
   /// 将 _minimax 结果写入置换表；key 为 null（表未启用或叶子节点）
-  /// 或搜索已超时（结果不完整，存表会污染）时跳过；同局面保留更深的结果
-  static void _ttStore(int? key, int depth, int score, int flag) {
+  /// 或搜索已超时（结果不完整，存表会污染）时跳过；同局面保留更深的结果。
+  /// [bestMove] 为该节点得出的最优/截断着法，供后续更深迭代排序时优先试走（PV 提示）
+  static void _ttStore(int? key, int depth, int score, int flag,
+      [Move? bestMove]) {
     if (key == null || _tt == null || _timeUp) return;
     if (_tt!.length >= _ttMaxEntries) _tt!.clear(); // 容量保护：整表清空
     final old = _tt![key];
     if (old == null || depth >= old.depth) {
-      _tt![key] = _TTEntry(depth, score, flag);
+      // 本次更深结果若没带着法，沿用旧表着法，避免丢失 PV 提示
+      _tt![key] = _TTEntry(depth, score, flag, bestMove ?? old?.bestMove);
     }
   }
 
@@ -588,16 +591,20 @@ class ChessAI {
     final ttKey = (_tt != null && useTT && depth > 0)
         ? posKey * 2 + (isMaximizing ? 1 : 0)
         : null;
+    Move? ttMove; // 置换表记录的 best 着法（即便本层深度不足也用于排序提示）
     if (ttKey != null) {
       final entry = _tt![ttKey];
-      if (entry != null && entry.depth >= depth) {
-        if (entry.flag == _TTEntry.exact) return entry.score; // 精确值直接返回
-        if (entry.flag == _TTEntry.lowerBound) {
-          if (entry.score > alpha) alpha = entry.score; // 下界收紧 alpha
-        } else {
-          if (entry.score < beta) beta = entry.score; // 上界收紧 beta
+      if (entry != null) {
+        ttMove = entry.bestMove;
+        if (entry.depth >= depth) {
+          if (entry.flag == _TTEntry.exact) return entry.score; // 精确值直接返回
+          if (entry.flag == _TTEntry.lowerBound) {
+            if (entry.score > alpha) alpha = entry.score; // 下界收紧 alpha
+          } else {
+            if (entry.score < beta) beta = entry.score; // 上界收紧 beta
+          }
+          if (alpha >= beta) return entry.score; // 窗口收反，边界值即可采信
         }
-        if (alpha >= beta) return entry.score; // 窗口收反，边界值即可采信
       }
     }
     // 查表收紧之后的窗口：存表时判定值的边界属性必须以此为基准，
@@ -636,11 +643,12 @@ class ChessAI {
 
     visitedPositions.add(posKey);
 
-    _sortMoves(board, moves); // 走法排序优化剪枝
+    _sortMoves(board, moves, ttMove: ttMove); // 走法排序优化剪枝（PV 着优先 + MVV-LVA）
 
     if (isMaximizing) {
       // 最大化方：取所有走法中的最高分
       int maxEval = -9999999;
+      Move? bestMoveLocal; // 达到 maxEval 的着法（截断时为截断着），存入 TT 作下层排序提示
       for (var move in moves) {
         // 模拟走子
         final movingPiece = board.pieces[move.from.x][move.from.y]!;
@@ -677,7 +685,10 @@ class ChessAI {
         board.pieces[move.to.x][move.to.y] = backup;
         movingPiece.revealed = wasRevealed;
 
-        maxEval = max(maxEval, eval);
+        if (eval > maxEval) {
+          maxEval = eval;
+          bestMoveLocal = move;
+        }
         alpha = max(alpha, maxEval);
         if (beta <= alpha) break; // Beta 剪枝
       }
@@ -686,11 +697,12 @@ class ChessAI {
       final flag = maxEval >= beta
           ? _TTEntry.lowerBound
           : (maxEval > alphaAfterTT ? _TTEntry.exact : _TTEntry.upperBound);
-      _ttStore(ttKey, depth, maxEval, flag);
+      _ttStore(ttKey, depth, maxEval, flag, bestMoveLocal);
       return maxEval;
     } else {
       // 最小化方：取所有走法中的最低分
       int minEval = 9999999;
+      Move? bestMoveLocal; // 达到 minEval 的着法（截断时为截断着），存入 TT 作下层排序提示
       for (var move in moves) {
         // 模拟走子
         final movingPiece = board.pieces[move.from.x][move.from.y]!;
@@ -727,7 +739,10 @@ class ChessAI {
         board.pieces[move.to.x][move.to.y] = backup;
         movingPiece.revealed = wasRevealed;
 
-        minEval = min(minEval, eval);
+        if (eval < minEval) {
+          minEval = eval;
+          bestMoveLocal = move;
+        }
         beta = min(beta, minEval);
         if (beta <= alpha) break; // Alpha 剪枝
       }
@@ -736,7 +751,7 @@ class ChessAI {
       final flag = minEval <= alpha
           ? _TTEntry.upperBound
           : (minEval < betaAfterTT ? _TTEntry.exact : _TTEntry.lowerBound);
-      _ttStore(ttKey, depth, minEval, flag);
+      _ttStore(ttKey, depth, minEval, flag, bestMoveLocal);
       return minEval;
     }
   }
@@ -898,27 +913,39 @@ class ChessAI {
     }
   }
 
-  /// 按目标棋子价值对走法降序排序（优先搜索高价值吃子，提高剪枝效率）
-  static void _sortMoves(ChessBoard board, List<Move> moves) {
-    moves.sort((a, b) {
-      final targetA = board.pieces[a.to.x][a.to.y];
-      final targetB = board.pieces[b.to.x][b.to.y];
-      int valA = 0;
-      int valB = 0;
-      if (targetA != null) {
-        ChessType evalType = board.isDarkMode && !targetA.revealed
-            ? targetA.positionType
-            : targetA.type;
-        valA = pieceBaseValues[evalType] ?? 0;
+  /// 主搜索走法排序，提升 alpha-beta 剪枝效率（不改变合法着集合，仅调顺序）：
+  /// 1) 置换表 PV 着（上次迭代的最优着）无条件置顶——迭代加深下这是最大提速来源；
+  /// 2) 吃子按 MVV-LVA：被吃子越值钱、己方吃子越便宜越靠前；
+  /// 3) 安静着排在吃子之后。
+  static void _sortMoves(ChessBoard board, List<Move> moves, {Move? ttMove}) {
+    int orderValue(Move m) {
+      // PV / 置换表着法：最高优先
+      if (ttMove != null &&
+          m.from.x == ttMove.from.x &&
+          m.from.y == ttMove.from.y &&
+          m.to.x == ttMove.to.x &&
+          m.to.y == ttMove.to.y) {
+        return 100000000;
       }
-      if (targetB != null) {
-        ChessType evalType = board.isDarkMode && !targetB.revealed
-            ? targetB.positionType
-            : targetB.type;
-        valB = pieceBaseValues[evalType] ?? 0;
+      final target = board.pieces[m.to.x][m.to.y];
+      if (target == null) return 0; // 安静着
+      // 吃子：MVV-LVA（Most Valuable Victim - Least Valuable Attacker）
+      final victimType = board.isDarkMode && !target.revealed
+          ? target.positionType
+          : target.type;
+      final int victimVal = pieceBaseValues[victimType] ?? 0;
+      int attackerVal = 0;
+      final attacker = board.pieces[m.from.x][m.from.y];
+      if (attacker != null) {
+        final atType = board.isDarkMode && !attacker.revealed
+            ? attacker.positionType
+            : attacker.type;
+        attackerVal = pieceBaseValues[atType] ?? 0;
       }
-      return valB.compareTo(valA); // 降序
-    });
+      return 1000000 + victimVal * 10 - attackerVal;
+    }
+
+    moves.sort((a, b) => orderValue(b).compareTo(orderValue(a))); // 降序
   }
 
   /// 获取棋子用于评估的类型（暗棋暗子用 positionType）
@@ -1114,6 +1141,7 @@ class _TTEntry {
   final int depth; // 记录时的剩余搜索深度（复用有效性条件：≥ 当前请求深度）
   final int score;
   final int flag; // exact / lowerBound / upperBound
+  final Move? bestMove; // 该节点的最优/截断着法（迭代加深时优先试走的 PV 提示）
 
-  _TTEntry(this.depth, this.score, this.flag);
+  _TTEntry(this.depth, this.score, this.flag, [this.bestMove]);
 }

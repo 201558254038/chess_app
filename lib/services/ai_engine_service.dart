@@ -47,11 +47,11 @@ class AiSearchRequest {
 (int, int) aiParamsForDifficulty(AIDifficulty difficulty) {
   switch (difficulty) {
     case AIDifficulty.easy:
-      return (2, 400); // 简单：最多 2 层，限时 0.4 秒
+      return (2, 1000); // 简单：最多 2 层，限时 1 秒
     case AIDifficulty.medium:
-      return (4, 1200); // 中等：最多 4 层，限时 1.2 秒
+      return (4, 3000); // 中等：最多 4 层，限时 3 秒
     case AIDifficulty.hard:
-      return (6, 4000); // 困难：最多 6 层，限时 4 秒（手机上约 3~4 层）
+      return (6, 5000); // 困难：最多 6 层，限时 5 秒（手机上约 3~4 层）
   }
 }
 

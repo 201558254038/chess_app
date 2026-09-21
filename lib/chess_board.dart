@@ -323,6 +323,73 @@ class ChessBoard {
         : (row >= 0 && row <= 2);
   }
 
+  /// 生成某棋子所有“可能到达”的目标格候选，是其合法走法的严格超集，
+  /// 并按 (行*9+列) 升序排列，保证与旧的“全盘行优先扫描”输出顺序完全一致。
+  /// 此处仅做几何裁剪、不判合法性（合法性仍由 isValidMove 唯一裁决），
+  /// 用于把每子约 90 次 isValidMove 降到个位数~十几个：
+  /// 车/炮只可能走直线（收集同行同列的十字射线）、马走 8 个日字、
+  /// 象走 4 个田字、士走 4 个斜邻格、将/兵走 4 个直邻格。
+  /// 因候选集是超集且保序，喂给 isValidMove 后得到的合法走法集合与顺序
+  /// 与旧实现逐元素相同，故搜索结果、节点数均不变（仅更快）。
+  List<Point<int>> _candidateMoves(int fromRow, int fromCol, ChessType type) {
+    final List<Point<int>> cand = [];
+    void add(int r, int c) {
+      if (r >= 0 && r <= 9 && c >= 0 && c <= 8) cand.add(Point(r, c));
+    }
+
+    switch (type) {
+      case ChessType.rook:
+      case ChessType.cannon:
+      // 直线棋子只可能在同行/同列：沿四方向收集到边界（十字射线）
+        for (int r = fromRow - 1; r >= 0; r--)
+          cand.add(Point(r, fromCol));
+        for (int r = fromRow + 1; r <= 9; r++)
+          cand.add(Point(r, fromCol));
+        for (int c = fromCol - 1; c >= 0; c--)
+          cand.add(Point(fromRow, c));
+        for (int c = fromCol + 1; c <= 8; c++)
+          cand.add(Point(fromRow, c));
+        break;
+      case ChessType.knight:
+        add(fromRow - 2, fromCol - 1);
+        add(fromRow - 2, fromCol + 1);
+        add(fromRow - 1, fromCol - 2);
+        add(fromRow - 1, fromCol + 2);
+        add(fromRow + 1, fromCol - 2);
+        add(fromRow + 1, fromCol + 2);
+        add(fromRow + 2, fromCol - 1);
+        add(fromRow + 2, fromCol + 1);
+        break;
+      case ChessType.elephant:
+        add(fromRow - 2, fromCol - 2);
+        add(fromRow - 2, fromCol + 2);
+        add(fromRow + 2, fromCol - 2);
+        add(fromRow + 2, fromCol + 2);
+        break;
+      case ChessType.advisor:
+        add(fromRow - 1, fromCol - 1);
+        add(fromRow - 1, fromCol + 1);
+        add(fromRow + 1, fromCol - 1);
+        add(fromRow + 1, fromCol + 1);
+        break;
+      case ChessType.king:
+        add(fromRow - 1, fromCol);
+        add(fromRow + 1, fromCol);
+        add(fromRow, fromCol - 1);
+        add(fromRow, fromCol + 1);
+        break;
+      case ChessType.pawn:
+        add(fromRow - 1, fromCol);
+        add(fromRow + 1, fromCol);
+        add(fromRow, fromCol - 1);
+        add(fromRow, fromCol + 1);
+        break;
+    }
+    // 还原旧版“行优先”全盘扫描顺序，确保合法走法列表逐元素一致
+    cand.sort((a, b) => (a.x * 9 + a.y).compareTo(b.x * 9 + b.y));
+    return cand;
+  }
+
   /// 获取某个棋子的所有合法走法
   /// [checkSafety] 为 true 时会过滤掉会导致己方被将军的走法（普通模式）
   List<Point<int>> getLegalMoves(int fromRow, int fromCol,
@@ -331,12 +398,13 @@ class ChessBoard {
     final piece = pieces[fromRow][fromCol];
     if (piece == null) return legalMoves;
 
-    // 遍历棋盘所有位置，收集所有合法走法
-    for (int r = 0; r < 10; r++) {
-      for (int c = 0; c < 9; c++) {
-        if (isValidMove(fromRow, fromCol, r, c)) {
-          legalMoves.add(Point(r, c));
-        }
+    // 只在该棋子“可能到达”的候选超集上做合法性判定（候选已按行优先排序），
+    // 取代原先对全盘 90 格逐一 isValidMove 的扫描；合法性仍完全由 isValidMove
+    // 裁决，结果集合与顺序与旧实现逐元素一致，仅把每子 ~90 次判定降到个位数~十几个
+    for (final t in _candidateMoves(
+        fromRow, fromCol, piece.getEffectiveType(mode))) {
+      if (isValidMove(fromRow, fromCol, t.x, t.y)) {
+        legalMoves.add(t);
       }
     }
 
