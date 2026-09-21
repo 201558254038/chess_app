@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'chess_ai.dart';
 import 'chess_board.dart';
 import 'chess_model.dart';
+import 'services/ai_engine_service.dart';
 import 'services/sound_service.dart';
 import 'widgets/chess_board_widget.dart';
 import 'widgets/chess_grid_painter.dart';
@@ -279,6 +280,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
   Point<int>? _selectedPoint; // 当前选中的棋子坐标（null 表示未选中）
   ChessColor _currentTurn = ChessColor.red; // 当前轮到哪方走棋（红方先行）
   bool _isGameOver = false; // 游戏是否已结束
+  bool _isAiThinking = false; // AI 是否正在后台搜索（防止重复触发）
+  int _aiGeneration = 0; // AI 搜索代数：棋盘变动（悔棋/重开）时递增，用于作废过期的搜索结果
 
   @override
   void initState() {
@@ -402,6 +405,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
   /// 重置游戏到初始状态：重开棋盘、清空选中、红方先行、游戏未结束
   void _resetGame() {
+    _aiGeneration++; // 作废 AI 正在思考中的搜索结果
     setState(() {
       _board.reset();
       _selectedPoint = null;
@@ -615,19 +619,43 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 触发 AI 走棋：调用 AI 计算最佳走法并执行
-  /// 直接在主线程同步调用（搜索深度 2~3，现代设备可承受）
+  /// 搜索在后台 Isolate 中进行（限时迭代加深），不阻塞 UI 线程；
+  /// 通过代数校验丢弃悔棋/重开期间产生的过期结果，防止走棋错乱
   void _makeAIMove() async {
-    if (_isGameOver) return;
+    if (_isGameOver || widget.isPvP) return;
+    if (_currentTurn != ChessColor.black) return;
+    if (_isAiThinking) return; // 避免重复触发并行搜索
 
-    // 让 AI 以黑方身份计算最佳走法
-    final aiMove = ChessAI.getBestMove(
-        _board, ChessColor.black, difficulty: widget.difficulty);
+    _isAiThinking = true;
+    final generation = ++_aiGeneration;
+
+    Move? aiMove;
+    try {
+      // 让 AI 以黑方身份在后台 Isolate 中计算最佳走法
+      aiMove = await thinkAiMove(
+          _board, ChessColor.black, difficulty: widget.difficulty);
+    } finally {
+      _isAiThinking = false;
+    }
 
     if (!mounted) return;
 
-    if (aiMove != null) {
+    // 等待期间棋盘发生了变化（悔棋/重开），丢弃本次结果
+    if (generation != _aiGeneration) {
+      // 若仍轮到 AI，按最新棋盘重新搜索
+      if (!_isGameOver && !widget.isPvP && _currentTurn == ChessColor.black) {
+        _makeAIMove();
+      }
+      return;
+    }
+
+    if (_isGameOver) return;
+
+    // 拷贝为 final 局部变量，便于在 setState 闭包内通过空安全检查
+    final move = aiMove;
+    if (move != null) {
       setState(() {
-        _board.makeMove(aiMove.from.x, aiMove.from.y, aiMove.to.x, aiMove.to.y);
+        _board.makeMove(move.from.x, move.from.y, move.to.x, move.to.y);
         _currentTurn = ChessColor.red;
 
         _checkGameOver();
@@ -651,6 +679,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 悔棋：人人模式撤销 1 步；人机模式撤销 2 步（AI + 玩家各 1 步），恢复轮到玩家
   void _undo() {
     if (_isGameOver) return;
+
+    _aiGeneration++; // 作废 AI 正在思考中的搜索结果，防止悔棋后旧结果落盘
 
     setState(() {
       if (widget.isPvP) {

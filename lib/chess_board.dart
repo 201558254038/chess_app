@@ -40,6 +40,9 @@ class ChessBoard {
     initBoard();
   }
 
+  /// 空白私有构造：仅设置模式、不初始化棋子（仅供快照还原 fromSnapshot 使用）
+  ChessBoard._blank({this.mode = GameMode.normal});
+
   /// 是否为暗棋模式
   bool get isDarkMode => mode == GameMode.dark;
 
@@ -609,6 +612,94 @@ class ChessBoard {
     }
 
     return true; // 同列且中间无子，将帅照面
+  }
+
+  // =========================================================================
+  // 棋盘快照：用于将局面安全地传入后台 Isolate（只含纯 int/String，可跨线程拷贝）
+  // =========================================================================
+
+  /// 编码棋子网格快照。
+  /// 每格 4 个 int：[类型index+1(0为空), 阵营index, 位置类型index+1, 是否翻面(0/1)]
+  List<int> encodePieceSnapshot() {
+    final data = List<int>.filled(10 * 9 * 4, 0);
+    int i = 0;
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = pieces[r][c];
+        if (p != null) {
+          data[i] = p.type.index + 1;
+          data[i + 1] = p.color.index;
+          data[i + 2] = p.positionType.index + 1;
+          data[i + 3] = p.revealed ? 1 : 0;
+        }
+        i += 4;
+      }
+    }
+    return data;
+  }
+
+  /// 编码最近两步走法（供 AI 的"来回走惩罚"逻辑使用），
+  /// 按时间先后排列，每步 4 个 int：[起行,起列,终行,终列]，不足两步时用 -1 填充
+  List<int> encodeRecentMoves() {
+    final data = <int>[];
+    final start = history.length >= 2 ? history.length - 2 : 0;
+    for (int i = start; i < history.length; i++) {
+      final m = history[i].move;
+      data.addAll([m.from.x, m.from.y, m.to.x, m.to.y]);
+    }
+    while (data.length < 8) {
+      data.insert(0, -1);
+    }
+    return data;
+  }
+
+  /// 获取最近 count 步的局面键列表（供快照传输）
+  List<String> snapshotPositionKeys([int count = 10]) =>
+      getRecentPositionKeys(count);
+
+  /// 从快照还原一个仅供 AI 搜索使用的棋盘副本（不触发 initBoard）
+  factory ChessBoard.fromSnapshot({
+    required GameMode mode,
+    required List<int> pieceData,
+    required List<int> recentMoveData,
+    required List<String> positionKeys,
+  }) {
+    final board = ChessBoard._blank(mode: mode);
+
+    // 还原棋子
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final i = (r * 9 + c) * 4;
+        final typeId = pieceData[i];
+        if (typeId == 0) continue;
+        board.pieces[r][c] = ChessPiece(
+          type: ChessType.values[typeId - 1],
+          color: ChessColor.values[pieceData[i + 1]],
+          positionType: ChessType.values[pieceData[i + 2] - 1],
+          revealed: pieceData[i + 3] == 1,
+        );
+      }
+    }
+
+    // 还原最近走法历史与 lastMove（AI 的来回走惩罚逻辑依赖 history 倒数第 2 步）
+    if (recentMoveData.length == 8) {
+      for (int k = 0; k < 2; k++) {
+        final o = k * 4;
+        final fr = recentMoveData[o];
+        final fc = recentMoveData[o + 1];
+        final tr = recentMoveData[o + 2];
+        final tc = recentMoveData[o + 3];
+        if (fr < 0 || fc < 0 || tr < 0 || tc < 0) continue;
+        final move =
+        Move(from: Point<int>(fr, fc), to: Point<int>(tr, tc));
+        board.history.add(MoveRecord(move: move));
+        board.lastMove = move;
+      }
+    }
+
+    // 还原局面键历史（AI 重复局面检测依赖）
+    board._positionKeyHistory.addAll(positionKeys);
+    return board;
   }
 }
 

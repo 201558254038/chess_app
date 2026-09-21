@@ -19,11 +19,13 @@ class SoundService {
   }
 
   static Future<void> playCheck() async {
-    await _safePlay(_effectPlayer, 'audio/check.mp3');
+    // await _safePlay(_effectPlayer, 'audio/check.mp3');
+    await _safePlay(_effectPlayer, 'audio/move.wav');
   }
 
   static Future<void> playCheckmate() async {
-    await _safePlay(_effectPlayer, 'audio/checkmate.mp3');
+    // await _safePlay(_effectPlayer, 'audio/checkmate.mp3');
+    await _safePlay(_effectPlayer, 'audio/move.wav');
   }
 
   static Future<void> _safePlay(AudioPlayer player, String path) async {

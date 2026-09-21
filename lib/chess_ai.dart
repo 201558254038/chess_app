@@ -4,6 +4,8 @@
 
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+
 import 'chess_board.dart';
 import 'chess_model.dart';
 
@@ -104,16 +106,8 @@ class ChessAI {
 
     for (var move in allMoves) {
       // 检查是否为"来回走"的走法（刚被对方吃的位置又走回去），加惩罚分
-      int reversalPenalty = 0;
-      if (board.history.length >= 2) {
-        final aiPrevMove = board.history[board.history.length - 2].move;
-        if (move.from.x == aiPrevMove.to.x &&
-            move.from.y == aiPrevMove.to.y &&
-            move.to.x == aiPrevMove.from.x &&
-            move.to.y == aiPrevMove.from.y) {
-          reversalPenalty = 500;
-        }
-      }
+      final reversalPenalty = _reversalPenalty(board, move);
+      final alphaBefore = alpha; // 记录搜索该走法前的下界，用于剪枝甄别
 
       // 模拟走子
       final movingPiece = board.pieces[move.from.x][move.from.y]!;
@@ -162,6 +156,240 @@ class ChessAI {
     return bestMove ?? (allMoves.isNotEmpty ? allMoves.first : null);
   }
 
+  // =========================================================================
+  // 限时迭代加深搜索（供后台 Isolate 调用）
+  // =========================================================================
+
+  static int _timeBudgetMs = 0; // 本次搜索的时间预算（毫秒），0 表示不限时
+  static Stopwatch? _searchWatch; // 当前搜索计时器（自本次走棋开始计时，不重置）
+  static bool _timeUp = false; // 时间是否已耗尽（一旦置位保持，加速退出）
+
+  /// 检查本次走棋的时间预算是否已耗尽（0 表示不限时）
+  static bool _isTimeUp() {
+    if (_timeBudgetMs <= 0 || _searchWatch == null) return false;
+    if (_timeUp) return true;
+    if (_searchWatch!.elapsedMilliseconds >= _timeBudgetMs) _timeUp = true;
+    return _timeUp;
+  }
+
+  // =========================================================================
+  // 置换表（TT）：结果备忘录，避免不同行棋顺序到达同一局面时重复搜索子树；
+  // 每次走棋独立建表/清表，迭代加深的各层之间共享（浅层结果加速深层搜索）
+  // =========================================================================
+
+  /// TT A/B 对比开关：置 false 可验证“有表/无表首着是否一致”
+  static const bool useTT = true;
+  static const int _ttMaxEntries = 200000; // 容量上限：防长时间搜索在手机上内存膨胀
+  static Map<String, _TTEntry>? _tt; // 当前搜索的置换表（null 表示未启用）
+  static int _nodesSearched = 0; // 搜索节点计数（性能观察日志用）
+
+  /// 将 _minimax 结果写入置换表；key 为 null（表未启用或叶子节点）
+  /// 或搜索已超时（结果不完整，存表会污染）时跳过；同局面保留更深的结果
+  static void _ttStore(String? key, int depth, int score, int flag) {
+    if (key == null || _tt == null || _timeUp) return;
+    if (_tt!.length >= _ttMaxEntries) _tt!.clear(); // 容量保护：整表清空
+    final old = _tt![key];
+    if (old == null || depth >= old.depth) {
+      _tt![key] = _TTEntry(depth, score, flag);
+    }
+  }
+
+  /// 限时迭代加深入口（在后台 Isolate 中调用）
+  /// 从深度 1 开始逐层加深；[timeLimitMs] 是整次走棋的硬性时间上限，
+  /// 超时则采用“最后一个算完的深度”结果；保证总耗时≈预算，不会失控；
+  /// 第一层（深度1）永不超时，确保任何设备再慢也能走出一手合理棋；
+  /// 同分走法中随机选择，避免 AI 每步都走完全相同的棋
+  static Move? getBestMoveTimed(ChessBoard board,
+      ChessColor aiColor, {
+        required int maxDepth,
+        required int timeLimitMs,
+        Random? rng,
+      }) {
+    List<Move> allMoves = _getAllSafeMoves(board, aiColor);
+    if (allMoves.isEmpty) return null;
+    if (allMoves.length == 1) return allMoves.first;
+    if (maxDepth < 1) return allMoves.first;
+
+    final random = rng ?? Random();
+    _searchWatch = Stopwatch()
+      ..start();
+    _timeBudgetMs = timeLimitMs;
+    _timeUp = false;
+    _tt = useTT ? <String, _TTEntry>{} : null; // 每次走棋独立建表
+    _nodesSearched = 0;
+
+    Move? best;
+    try {
+      for (int depth = 1; depth <= maxDepth; depth++) {
+        // 除第一层外，预算耗尽即停止，采用已完成的最新深度结果
+        if (depth > 1 && _isTimeUp()) break;
+        final layerStart = _searchWatch!.elapsedMilliseconds;
+        final nodeStart = _nodesSearched;
+        final scored = _searchRoot(board, aiColor, allMoves, depth);
+        if (scored == null) {
+          // 本层超时，结果不完整，沿用上一层
+          debugPrint('[AI] depth=$depth timed out, keep depth=${depth - 1}');
+          break;
+        }
+        best = _pickAmongBest(scored, random);
+        debugPrint('[AI] depth=$depth best=${scored.first.score} '
+            'layer=${_searchWatch!.elapsedMilliseconds - layerStart}ms '
+            'nodes=${_nodesSearched - nodeStart} '
+            'elapsed=${_searchWatch!.elapsedMilliseconds}ms');
+        if (scored.first.score >= mateScore - 100) break; // 已找到必胜杀局
+      }
+    } finally {
+      _timeBudgetMs = 0;
+      _searchWatch = null;
+      _timeUp = false;
+      _tt = null; // 释放本次走棋的置换表
+    }
+    return best ?? allMoves.first;
+  }
+
+  /// 根节点整层评分：对每个合法走法搜索并记录分数，按分数降序排列后，
+  /// 再甄别被 alpha 剪枝虚高的"假并列"走法（全窗口重搜确认真实值），
+  /// 最终返回已验证的同分最佳走法池（至少含 1 个）；
+  /// 搜索中途超时返回 null（该层结果作废，由上一层结果兜底）
+  static List<_ScoredMove>? _searchRoot(ChessBoard board,
+      ChessColor aiColor,
+      List<Move> allMoves,
+      int depth,) {
+    List<_ScoredMove> scored = [];
+    int alpha = -9999999; // Alpha-Beta 剪枝的下界
+    int beta = 9999999; // Alpha-Beta 剪枝的上界
+
+    // 记录已访问的局面，避免循环重复
+    Set<String> visitedPositions = {};
+    visitedPositions.add(board.computePositionKey());
+    visitedPositions.addAll(board.getRecentPositionKeys(8));
+
+    // 按吃子价值排序走法，提高剪枝效率
+    _sortMoves(board, allMoves);
+
+    for (var move in allMoves) {
+      if (_isTimeUp()) return null;
+
+      // 检查是否为"来回走"的走法（刚被对方吃的位置又走回去），加惩罚分
+      final reversalPenalty = _reversalPenalty(board, move);
+      final alphaBefore = alpha; // 记录搜索该走法前的下界，用于剪枝甄别
+
+      // 模拟走子
+      final movingPiece = board.pieces[move.from.x][move.from.y]!;
+      final targetBackup = board.pieces[move.to.x][move.to.y];
+      final wasRevealed = movingPiece.revealed;
+
+      board.pieces[move.to.x][move.to.y] = movingPiece;
+      board.pieces[move.from.x][move.from.y] = null;
+
+      // 暗棋模式：走子后翻面，并检查是否自曝（被将军或将帅照面）
+      if (board.isDarkMode) {
+        movingPiece.revealed = true;
+        if (board.isKingInCheck(aiColor) || board.areKingsFacingEachOther()) {
+          // 自曝违规，还原并跳过此走法
+          board.pieces[move.from.x][move.from.y] = movingPiece;
+          board.pieces[move.to.x][move.to.y] = targetBackup;
+          movingPiece.revealed = wasRevealed;
+          continue;
+        }
+      }
+
+      // 递归搜索对手的最佳应对
+      int score = _minimax(
+          board,
+          depth - 1,
+          alpha,
+          beta,
+          false,
+          aiColor,
+          visitedPositions);
+      score -= reversalPenalty; // 扣除来回走惩罚分
+
+      // 还原棋盘
+      board.pieces[move.from.x][move.from.y] = movingPiece;
+      board.pieces[move.to.x][move.to.y] = targetBackup;
+      movingPiece.revealed = wasRevealed;
+
+      scored.add(_ScoredMove(move, score, alphaBefore));
+      if (score > alpha) alpha = score; // 收紧下界，加速后续剪枝
+    }
+
+    // 按分数降序排序
+    scored.sort((a, b) => b.score.compareTo(a.score));
+
+    // 甄别剪枝虚高：走法的记录分可能是因剪枝提前中断而返回的上界，
+    // 真实值可能远低于记录值；剪枝返回分数恰好等于当时 alpha，
+    // 并不一定是真并列，必须全窗口重搜确认，防止"假并列"的坏棋混入随机池
+    final bestScore = scored.first.score;
+    final verified = <_ScoredMove>[];
+    for (var sm in scored) {
+      if (sm.score < bestScore) break; // 上界已低于最佳分，真值必更差，安全排除
+      if (sm.score > sm.alphaBefore) {
+        // 首着精确值，或真实"失败高"（真值 ≥ 记录值 ≥ 最佳分），可信
+        verified.add(sm);
+        continue;
+      }
+      // score == alphaBefore == bestScore：记录值可能是虚高上界，全窗口重搜确认真值
+      final exact = _redoRootMove(
+          board, aiColor, sm.move, depth, visitedPositions);
+      if (exact >= bestScore) {
+        verified.add(_ScoredMove(sm.move, bestScore, sm.alphaBefore));
+      }
+    }
+    return verified;
+  }
+
+  /// 计算"来回走"惩罚分：走法与己方上上步完全互逆则视为来回走，罚 500
+  static int _reversalPenalty(ChessBoard board, Move move) {
+    if (board.history.length >= 2) {
+      final aiPrevMove = board.history[board.history.length - 2].move;
+      if (move.from.x == aiPrevMove.to.x &&
+          move.from.y == aiPrevMove.to.y &&
+          move.to.x == aiPrevMove.from.x &&
+          move.to.y == aiPrevMove.from.y) {
+        return 500;
+      }
+    }
+    return 0;
+  }
+
+  /// 全窗口（无 alpha-beta 边界）重搜单个根走法，返回精确分值（含来回走惩罚）
+  static int _redoRootMove(ChessBoard board, ChessColor aiColor, Move move,
+      int depth, Set<String> visitedPositions,) {
+    // 模拟走子
+    final movingPiece = board.pieces[move.from.x][move.from.y]!;
+    final targetBackup = board.pieces[move.to.x][move.to.y];
+    final wasRevealed = movingPiece.revealed;
+
+    board.pieces[move.to.x][move.to.y] = movingPiece;
+    board.pieces[move.from.x][move.from.y] = null;
+    if (board.isDarkMode) {
+      movingPiece.revealed = true; // 该走法已过自曝检查，直接翻明
+    }
+
+    final score = _minimax(
+        board,
+        depth - 1,
+        -9999999,
+        9999999,
+        false,
+        aiColor,
+        visitedPositions) -
+        _reversalPenalty(board, move); // 扣除来回走惩罚分
+
+    // 还原棋盘
+    board.pieces[move.from.x][move.from.y] = movingPiece;
+    board.pieces[move.to.x][move.to.y] = targetBackup;
+    movingPiece.revealed = wasRevealed;
+
+    return score;
+  }
+
+  /// 在已验证的同分最佳走法池中随机选择一个，增加 AI 走法多样性
+  static Move _pickAmongBest(List<_ScoredMove> scored, Random random) {
+    return scored[random.nextInt(scored.length)].move;
+  }
+
   /// Minimax 算法核心实现，带 Alpha-Beta 剪枝
   /// [depth] 剩余搜索深度，[alpha] 下界，[beta] 上界
   /// [isMaximizing] 当前是否为最大化方（AI 方）
@@ -173,8 +401,33 @@ class ChessAI {
       bool isMaximizing,
       ChessColor aiColor,
       Set<String> visitedPositions,) {
+    // 时间预算耗尽时立即返回当前评估分，加速退出（本层结果将被作废）
+    if (_isTimeUp()) return evaluateBoard(board, aiColor);
+    _nodesSearched++;
+
     String posKey = board.computePositionKey();
     if (visitedPositions.contains(posKey)) return 0; // 重复局面返回 0
+
+    // —— 置换表查表：同局面同边已按更深/相等层次搜过时直接复用 ——
+    // 表内值可能是剪枝产生的边界值而非精确值，按标志位作用于搜索窗口；
+    // 键包含行棋方（R/B）：同一堆棋子摆放、不同轮走方，分值不可混用
+    final alphaOrig = alpha; // 原始窗口边界：存表时判定值的边界属性的依据
+    final betaOrig = beta;
+    final ttKey = (_tt != null && useTT && depth > 0)
+        ? '$posKey${isMaximizing ? 'R' : 'B'}'
+        : null;
+    if (ttKey != null) {
+      final entry = _tt![ttKey];
+      if (entry != null && entry.depth >= depth) {
+        if (entry.flag == _TTEntry.exact) return entry.score; // 精确值直接返回
+        if (entry.flag == _TTEntry.lowerBound) {
+          if (entry.score > alpha) alpha = entry.score; // 下界收紧 alpha
+        } else {
+          if (entry.score < beta) beta = entry.score; // 上界收紧 beta
+        }
+        if (alpha >= beta) return entry.score; // 窗口收反，边界值即可采信
+      }
+    }
 
     // 确定当前走棋方
     ChessColor currentTurn = isMaximizing
@@ -256,6 +509,11 @@ class ChessAI {
         if (beta <= alpha) break; // Beta 剪枝
       }
       visitedPositions.remove(posKey);
+      // 存表并标注边界属性：剪枝截断→下界；未超过原下界→上界；否则为精确值
+      final flag = maxEval >= beta
+          ? _TTEntry.lowerBound
+          : (maxEval > alphaOrig ? _TTEntry.exact : _TTEntry.upperBound);
+      _ttStore(ttKey, depth, maxEval, flag);
       return maxEval;
     } else {
       // 最小化方：取所有走法中的最低分
@@ -301,6 +559,11 @@ class ChessAI {
         if (beta <= alpha) break; // Alpha 剪枝
       }
       visitedPositions.remove(posKey);
+      // 存表并标注边界属性（最小化方对称）：剪枝截断→上界；超过原上界→下界；否则精确值
+      final flag = minEval <= alpha
+          ? _TTEntry.upperBound
+          : (minEval < betaOrig ? _TTEntry.exact : _TTEntry.lowerBound);
+      _ttStore(ttKey, depth, minEval, flag);
       return minEval;
     }
   }
@@ -315,6 +578,10 @@ class ChessAI {
       ChessColor aiColor,
       int qDepth,
       Set<String> visitedPositions,) {
+    // 时间预算耗尽时立即返回当前评估分，加速退出
+    if (_isTimeUp()) return evaluateBoard(board, aiColor);
+    _nodesSearched++;
+
     String posKey = board.computePositionKey();
     if (visitedPositions.contains(posKey)) return 0;
 
@@ -591,4 +858,26 @@ class ChessAI {
     }
     return captures;
   }
+}
+
+/// 根节点走法及其搜索得分（用于迭代加深的排序与同分随机选择）
+class _ScoredMove {
+  final Move move;
+  final int score;
+  final int alphaBefore; // 搜索该走法时的 alpha 下界（用于甄别剪枝虚高）
+
+  _ScoredMove(this.move, this.score, [this.alphaBefore = -9999999]);
+}
+
+/// 置换表条目：记录某局面在某剩余深度下的搜索结果及其边界属性
+class _TTEntry {
+  static const int exact = 0; // 精确值：真实分值
+  static const int lowerBound = 1; // 下界：真值 ≥ score（beta 剪枝截断的产物）
+  static const int upperBound = 2; // 上界：真值 ≤ score（alpha 剪枝截断的产物）
+
+  final int depth; // 记录时的剩余搜索深度（复用有效性条件：≥ 当前请求深度）
+  final int score;
+  final int flag; // exact / lowerBound / upperBound
+
+  _TTEntry(this.depth, this.score, this.flag);
 }
