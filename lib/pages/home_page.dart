@@ -3,8 +3,8 @@
 
 import 'package:flutter/material.dart';
 
-import '../chess_ai.dart'; // AIDifficulty
-import '../chess_model.dart';
+import '../core/chess_ai.dart'; // AIDifficulty
+import '../core/chess_model.dart';
 import 'game_page.dart';
 
 /// 游戏模式选择首页

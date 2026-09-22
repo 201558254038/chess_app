@@ -55,21 +55,28 @@
 
 ## 📁 项目结构
 
+四层架构：页面层组合渲染层与服务层，全部依赖统一的纯逻辑核心层。
+
 ```
 lib/
-├── main.dart                      # 应用入口、模式选择与对局主界面
-├── chess_model.dart               # 数据模型（模式、阵营、棋子类型、走法）
-├── chess_board.dart               # 棋盘数据与规则（初始化、走法校验、将军/绝杀、悔棋、快照哈希）
-├── chess_ai.dart                  # AI 引擎（评估函数、Alpha-Beta 搜索、静态搜索、走法排序）
-├── services/
-│   ├── ai_engine_service.dart     # 后台 Isolate 搜索服务、难度参数映射、跨端兼容与降级
-│   ├── ai_log.dart                # 应用内 AI 日志缓冲
-│   └── sound_service.dart         # 音效服务
-└── widgets/                       # 棋盘分层渲染组件
-    ├── chess_board_widget.dart    # 棋盘组合（棋子层、提示层、吃子托盘）
-    ├── chess_grid_painter.dart    # 网格线与上一步高亮绘制
-    ├── chess_piece_widget.dart    # 单个棋子绘制（明/暗）
-    └── ai_log_sheet.dart          # AI 日志底部面板
+├── main.dart                      # 应用入口（runApp + 根 Widget 主题配置）
+├── core/                          # 纯逻辑层（不依赖 Flutter UI）
+│   ├── chess_model.dart           # 数据模型（模式、阵营、棋子类型、走法）
+│   ├── chess_board.dart           # 棋盘数据与规则（初始化、走法校验、将军/绝杀、悔棋、快照哈希）
+│   └── chess_ai.dart              # AI 引擎（评估函数、Alpha-Beta 搜索、静态搜索、走法排序）
+├── pages/                         # 页面层
+│   ├── home_page.dart             # 模式选择首页 + 难度/执子（先手/后手）弹窗
+│   └── game_page.dart             # 对局页（交互命中、走子/悔棋、AI 触发、胜负判定）
+├── widgets/                       # 渲染层
+│   ├── board_metrics.dart         # 棋盘几何度量与翻转坐标反演（渲染/命中共享权威源）
+│   ├── chess_board_widget.dart    # 棋盘组合（棋子层、提示层、吃子托盘）
+│   ├── chess_grid_painter.dart    # 网格线与上一步高亮绘制
+│   ├── chess_piece_widget.dart    # 单个棋子绘制（明/暗）
+│   └── ai_log_sheet.dart          # AI 搜索日志底部面板（debug/profile）
+└── services/                      # 服务层
+    ├── ai_engine_service.dart     # 后台 Isolate 搜索服务、难度参数映射、跨端兼容与降级
+    ├── ai_log.dart                # 应用内 AI 日志缓冲
+    └── sound_service.dart         # 音效服务
 ```
 
 ## 🚀 快速开始
@@ -142,8 +149,10 @@ cider bump patch --bump-build && flutter build apk --release
 - [x] 音效与走子/吃子/将军/绝杀提示
 - [x] 暗象棋（人人）与暗棋人机模式
 - [x] 置换表（Zobrist）、静态搜索、走法排序等搜索提速
-- [x] 先手 / 后手选择与执黑自动翻转视角
+- [x] 先手 / 后手选择与执黑自动翻转视角（普通人机 + 暗棋人机）
 - [x] 应用内 AI 搜索日志面板
+- [x] 棋盘分层重构：core / pages / widgets / services 四层架构、几何度量与翻转反演统一权威源、清理遗留绘制代码、四模式点击交互统一
+- [x] 应用冒烟测试（首页渲染 / 棋盘初始化 / 开局走法合法性）
 
 后续计划：
 
@@ -152,7 +161,6 @@ cider bump patch --bump-build && flutter build apk --release
 - [ ] 战术题回归测试护栏，防止优化引入棋力退化
 - [ ] 走法历史记录 / 棋谱导出与 Replay
 - [ ] 支持存档和读档
-- [ ] 棋盘分层继续收口，清理遗留绘制代码
 - [ ] 实现联机对战
 
 ## 📄 许可证

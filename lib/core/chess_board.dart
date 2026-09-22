@@ -27,7 +27,9 @@ class ChessBoard {
 
   // 棋盘二维数组，10 行 9 列，每个格子可能为空(null)或存放一个棋子
   List<List<ChessPiece?>> pieces = List.generate(
-      10, (_) => List.filled(9, null));
+    10,
+    (_) => List.filled(9, null),
+  );
 
   Move? lastMove; // 上一步走法（用于绘制高亮）
   final List<MoveRecord> history = []; // 历史走法记录栈，用于悔棋
@@ -81,20 +83,26 @@ class ChessBoard {
   void _initNormalBoard() {
     pieces[0][0] = ChessPiece(type: ChessType.rook, color: ChessColor.black);
     pieces[0][1] = ChessPiece(type: ChessType.knight, color: ChessColor.black);
-    pieces[0][2] =
-        ChessPiece(type: ChessType.elephant, color: ChessColor.black);
+    pieces[0][2] = ChessPiece(
+      type: ChessType.elephant,
+      color: ChessColor.black,
+    );
     pieces[0][3] = ChessPiece(type: ChessType.advisor, color: ChessColor.black);
     pieces[0][4] = ChessPiece(type: ChessType.king, color: ChessColor.black);
     pieces[0][5] = ChessPiece(type: ChessType.advisor, color: ChessColor.black);
-    pieces[0][6] =
-        ChessPiece(type: ChessType.elephant, color: ChessColor.black);
+    pieces[0][6] = ChessPiece(
+      type: ChessType.elephant,
+      color: ChessColor.black,
+    );
     pieces[0][7] = ChessPiece(type: ChessType.knight, color: ChessColor.black);
     pieces[0][8] = ChessPiece(type: ChessType.rook, color: ChessColor.black);
     pieces[2][1] = ChessPiece(type: ChessType.cannon, color: ChessColor.black);
     pieces[2][7] = ChessPiece(type: ChessType.cannon, color: ChessColor.black);
     for (int col = 0; col < 9; col += 2) {
-      pieces[3][col] =
-          ChessPiece(type: ChessType.pawn, color: ChessColor.black);
+      pieces[3][col] = ChessPiece(
+        type: ChessType.pawn,
+        color: ChessColor.black,
+      );
     }
 
     pieces[9][0] = ChessPiece(type: ChessType.rook, color: ChessColor.red);
@@ -118,29 +126,49 @@ class ChessBoard {
   void _initDarkBoard() {
     // 双方将/帅明放于九宫中心（已翻面）
     pieces[0][4] = ChessPiece(
-        type: ChessType.king, color: ChessColor.black, revealed: true);
-    pieces[9][4] =
-        ChessPiece(type: ChessType.king, color: ChessColor.red, revealed: true);
+      type: ChessType.king,
+      color: ChessColor.black,
+      revealed: true,
+    );
+    pieces[9][4] = ChessPiece(
+      type: ChessType.king,
+      color: ChessColor.red,
+      revealed: true,
+    );
 
     // 定义每个暗子位置的"位置类型"（即该位置在普通开局中应有的棋子类型）
     // 暗子未翻面时按此 positionType 的规则走棋
     final positions = <_DarkPos>[
-      _DarkPos(0, 0, ChessType.rook), _DarkPos(0, 1, ChessType.knight),
-      _DarkPos(0, 2, ChessType.elephant), _DarkPos(0, 3, ChessType.advisor),
-      _DarkPos(0, 5, ChessType.advisor), _DarkPos(0, 6, ChessType.elephant),
-      _DarkPos(0, 7, ChessType.knight), _DarkPos(0, 8, ChessType.rook),
-      _DarkPos(2, 1, ChessType.cannon), _DarkPos(2, 7, ChessType.cannon),
-      _DarkPos(3, 0, ChessType.pawn), _DarkPos(3, 2, ChessType.pawn),
-      _DarkPos(3, 4, ChessType.pawn), _DarkPos(3, 6, ChessType.pawn),
+      _DarkPos(0, 0, ChessType.rook),
+      _DarkPos(0, 1, ChessType.knight),
+      _DarkPos(0, 2, ChessType.elephant),
+      _DarkPos(0, 3, ChessType.advisor),
+      _DarkPos(0, 5, ChessType.advisor),
+      _DarkPos(0, 6, ChessType.elephant),
+      _DarkPos(0, 7, ChessType.knight),
+      _DarkPos(0, 8, ChessType.rook),
+      _DarkPos(2, 1, ChessType.cannon),
+      _DarkPos(2, 7, ChessType.cannon),
+      _DarkPos(3, 0, ChessType.pawn),
+      _DarkPos(3, 2, ChessType.pawn),
+      _DarkPos(3, 4, ChessType.pawn),
+      _DarkPos(3, 6, ChessType.pawn),
       _DarkPos(3, 8, ChessType.pawn),
-      _DarkPos(6, 0, ChessType.pawn), _DarkPos(6, 2, ChessType.pawn),
-      _DarkPos(6, 4, ChessType.pawn), _DarkPos(6, 6, ChessType.pawn),
+      _DarkPos(6, 0, ChessType.pawn),
+      _DarkPos(6, 2, ChessType.pawn),
+      _DarkPos(6, 4, ChessType.pawn),
+      _DarkPos(6, 6, ChessType.pawn),
       _DarkPos(6, 8, ChessType.pawn),
-      _DarkPos(7, 1, ChessType.cannon), _DarkPos(7, 7, ChessType.cannon),
-      _DarkPos(9, 0, ChessType.rook), _DarkPos(9, 1, ChessType.knight),
-      _DarkPos(9, 2, ChessType.elephant), _DarkPos(9, 3, ChessType.advisor),
-      _DarkPos(9, 5, ChessType.advisor), _DarkPos(9, 6, ChessType.elephant),
-      _DarkPos(9, 7, ChessType.knight), _DarkPos(9, 8, ChessType.rook),
+      _DarkPos(7, 1, ChessType.cannon),
+      _DarkPos(7, 7, ChessType.cannon),
+      _DarkPos(9, 0, ChessType.rook),
+      _DarkPos(9, 1, ChessType.knight),
+      _DarkPos(9, 2, ChessType.elephant),
+      _DarkPos(9, 3, ChessType.advisor),
+      _DarkPos(9, 5, ChessType.advisor),
+      _DarkPos(9, 6, ChessType.elephant),
+      _DarkPos(9, 7, ChessType.knight),
+      _DarkPos(9, 8, ChessType.rook),
     ];
 
     // 一方拥有的 15 颗棋子类型清单（不含将/帅）
@@ -207,8 +235,8 @@ class ChessBoard {
       if (isDarkMode && !targetPiece.revealed) {
         // 暗棋模式下，未翻面的暗子可以被任意一方吃掉
       } else {
-        bool sourceRed = piece.getEffectiveColor(mode, fromRow) ==
-            ChessColor.red;
+        bool sourceRed =
+            piece.getEffectiveColor(mode, fromRow) == ChessColor.red;
         bool targetRed = targetPiece.revealed
             ? targetPiece.color == ChessColor.red
             : targetPiece.getEffectiveColor(mode, toRow) == ChessColor.red;
@@ -245,8 +273,8 @@ class ChessBoard {
       case ChessType.elephant: // 象：走田字，不能过河（暗棋明象除外），不能塞象眼
         if (absDr != 2 || absDc != 2) return false;
         // 暗棋模式下已翻面的明象可以过河
-        bool canCrossRiver = isDarkMode && piece.revealed &&
-            piece.type == ChessType.elephant;
+        bool canCrossRiver =
+            isDarkMode && piece.revealed && piece.type == ChessType.elephant;
         if (!canCrossRiver) {
           final effColor = piece.getEffectiveColor(mode, fromRow);
           if (effColor == ChessColor.red && toRow < 5) return false; // 红象不过河
@@ -260,8 +288,8 @@ class ChessBoard {
       case ChessType.advisor: // 仕/士：走一步斜线，不能出九宫（暗棋明仕除外）
         if (absDr != 1 || absDc != 1) return false;
         // 暗棋模式下已翻面的明仕可以出九宫
-        bool canLeavePalace = isDarkMode && piece.revealed &&
-            piece.type == ChessType.advisor;
+        bool canLeavePalace =
+            isDarkMode && piece.revealed && piece.type == ChessType.advisor;
         if (!canLeavePalace) {
           final effColor = piece.getEffectiveColor(mode, fromRow);
           return _isInPalace(toRow, toCol, effColor);
@@ -340,15 +368,11 @@ class ChessBoard {
     switch (type) {
       case ChessType.rook:
       case ChessType.cannon:
-      // 直线棋子只可能在同行/同列：沿四方向收集到边界（十字射线）
-        for (int r = fromRow - 1; r >= 0; r--)
-          cand.add(Point(r, fromCol));
-        for (int r = fromRow + 1; r <= 9; r++)
-          cand.add(Point(r, fromCol));
-        for (int c = fromCol - 1; c >= 0; c--)
-          cand.add(Point(fromRow, c));
-        for (int c = fromCol + 1; c <= 8; c++)
-          cand.add(Point(fromRow, c));
+        // 直线棋子只可能在同行/同列：沿四方向收集到边界（十字射线）
+        for (int r = fromRow - 1; r >= 0; r--) cand.add(Point(r, fromCol));
+        for (int r = fromRow + 1; r <= 9; r++) cand.add(Point(r, fromCol));
+        for (int c = fromCol - 1; c >= 0; c--) cand.add(Point(fromRow, c));
+        for (int c = fromCol + 1; c <= 8; c++) cand.add(Point(fromRow, c));
         break;
       case ChessType.knight:
         add(fromRow - 2, fromCol - 1);
@@ -392,8 +416,11 @@ class ChessBoard {
 
   /// 获取某个棋子的所有合法走法
   /// [checkSafety] 为 true 时会过滤掉会导致己方被将军的走法（普通模式）
-  List<Point<int>> getLegalMoves(int fromRow, int fromCol,
-      {bool checkSafety = false}) {
+  List<Point<int>> getLegalMoves(
+    int fromRow,
+    int fromCol, {
+    bool checkSafety = false,
+  }) {
     final List<Point<int>> legalMoves = [];
     final piece = pieces[fromRow][fromCol];
     if (piece == null) return legalMoves;
@@ -402,7 +429,10 @@ class ChessBoard {
     // 取代原先对全盘 90 格逐一 isValidMove 的扫描；合法性仍完全由 isValidMove
     // 裁决，结果集合与顺序与旧实现逐元素一致，仅把每子 ~90 次判定降到个位数~十几个
     for (final t in _candidateMoves(
-        fromRow, fromCol, piece.getEffectiveType(mode))) {
+      fromRow,
+      fromCol,
+      piece.getEffectiveType(mode),
+    )) {
       if (isValidMove(fromRow, fromCol, t.x, t.y)) {
         legalMoves.add(t);
       }
@@ -415,8 +445,11 @@ class ChessBoard {
 
   /// 过滤掉会导致己方被将军或将帅照面的走法，返回安全走法列表
   /// 实现方式：模拟走子，检查是否仍处于被将军状态，再还原棋盘
-  List<Point<int>> _filterSafeMoves(List<Point<int>> rawMoves, int fromRow,
-      int fromCol) {
+  List<Point<int>> _filterSafeMoves(
+    List<Point<int>> rawMoves,
+    int fromRow,
+    int fromCol,
+  ) {
     final movingPiece = pieces[fromRow][fromCol];
     if (movingPiece == null) return [];
 
@@ -448,7 +481,8 @@ class ChessBoard {
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         final piece = pieces[r][c];
-        if (piece != null && piece.type == ChessType.king &&
+        if (piece != null &&
+            piece.type == ChessType.king &&
             piece.color == color) {
           return true;
         }
@@ -466,11 +500,19 @@ class ChessBoard {
 
     // 记录历史走法，用于悔棋还原
     final move = Move(
-        from: Point<int>(fromRow, fromCol), to: Point<int>(toRow, toCol));
-    history.add(MoveRecord(
-      move: move, eatenPiece: targetPiece, wasRevealed: fromPiece.revealed,
-      wasTargetRevealed: isDarkMode && targetPiece != null ? targetPiece
-          .revealed : null,));
+      from: Point<int>(fromRow, fromCol),
+      to: Point<int>(toRow, toCol),
+    );
+    history.add(
+      MoveRecord(
+        move: move,
+        eatenPiece: targetPiece,
+        wasRevealed: fromPiece.revealed,
+        wasTargetRevealed: isDarkMode && targetPiece != null
+            ? targetPiece.revealed
+            : null,
+      ),
+    );
 
     // 暗棋模式：走子时翻明该棋子
     if (isDarkMode) {
@@ -583,7 +625,8 @@ class ChessBoard {
     final t = List<int>.filled(90 * 28, 0);
     for (int i = 0; i < t.length; i++) {
       // 两个 24 位随机拼成 <2^48（纯乘加，不用位运算，Web/VM 一致）
-      t[i] = (rnd.nextInt(16777216) * 16777216 + rnd.nextInt(16777216)) %
+      t[i] =
+          (rnd.nextInt(16777216) * 16777216 + rnd.nextInt(16777216)) %
           _posHashMod;
     }
     return t;
@@ -599,7 +642,8 @@ class ChessBoard {
       for (int c = 0; c < 9; c++) {
         final p = pieces[r][c];
         if (p == null) continue;
-        final idx = (r * 9 + c) * 28 +
+        final idx =
+            (r * 9 + c) * 28 +
             ((p.type.index * 2 + p.color.index) * 2 + (p.revealed ? 1 : 0));
         h = (h + _zobTable[idx]) % _posHashMod;
       }
@@ -617,18 +661,30 @@ class ChessBoard {
 
   /// 马的 8 个“相对被攻击格”偏移（用于反向定位能攻到目标格的马）
   static const List<List<int>> _knightAttackOffsets = [
-    [-2, -1], [-2, 1], [-1, -2], [-1, 2],
-    [1, -2], [1, 2], [2, -1], [2, 1],
+    [-2, -1],
+    [-2, 1],
+    [-1, -2],
+    [-1, 2],
+    [1, -2],
+    [1, 2],
+    [2, -1],
+    [2, 1],
   ];
 
   /// 直线四向（车/炮的攻击方向）
   static const List<List<int>> _orthogonalDirs = [
-    [-1, 0], [1, 0], [0, -1], [0, 1],
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
   ];
 
   /// 斜线四向（士/象的攻击方向）
   static const List<List<int>> _diagonalDirs = [
-    [-1, -1], [-1, 1], [1, -1], [1, 1],
+    [-1, -1],
+    [-1, 1],
+    [1, -1],
+    [1, 1],
   ];
 
   /// 判断格 (tr,tc) 是否被 attacker 颜色的棋子攻击（反向射线扫描）。
@@ -670,8 +726,7 @@ class ChessBoard {
 
     // 2. 马：反查 8 个马位，马腿（朝目标方向的第一步）未被堵则攻击成立
     for (final d in _knightAttackOffsets) {
-      final hr = tr + d[0],
-          hc = tc + d[1];
+      final hr = tr + d[0], hc = tc + d[1];
       if (!foe(hr, hc, ChessType.knight)) continue;
       final legR = hr + (d[0].abs() == 2 ? -d[0].sign : 0);
       final legC = hc + (d[1].abs() == 2 ? -d[1].sign : 0);
@@ -681,9 +736,11 @@ class ChessBoard {
     // 3. 直线四向：第一个子若是敌车 → 被攻击；
     //    借第一个子当炮架，第二个子若是敌炮 → 被攻击
     for (final d in _orthogonalDirs) {
-      int rr = tr + d[0],
-          cc = tc + d[1];
-      while (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+      int rr = tr + d[0], cc = tc + d[1];
+      while (rr >= 0 &&
+          rr <= 9 &&
+          cc >= 0 &&
+          cc <= 8 &&
           pieces[rr][cc] == null) {
         rr += d[0];
         cc += d[1];
@@ -692,12 +749,18 @@ class ChessBoard {
       if (foe(rr, cc, ChessType.rook)) return true;
       rr += d[0];
       cc += d[1];
-      while (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+      while (rr >= 0 &&
+          rr <= 9 &&
+          cc >= 0 &&
+          cc <= 8 &&
           pieces[rr][cc] == null) {
         rr += d[0];
         cc += d[1];
       }
-      if (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+      if (rr >= 0 &&
+          rr <= 9 &&
+          cc >= 0 &&
+          cc <= 8 &&
           foe(rr, cc, ChessType.cannon)) {
         return true;
       }
@@ -707,7 +770,8 @@ class ChessBoard {
     for (final d in _diagonalDirs) {
       if (foe(tr + d[0], tc + d[1], ChessType.advisor)) return true;
       if (foe(tr + 2 * d[0], tc + 2 * d[1], ChessType.elephant) &&
-          pieces[tr + d[0]][tc + d[1]] == null) return true;
+          pieces[tr + d[0]][tc + d[1]] == null)
+        return true;
     }
     return false;
   }
@@ -730,8 +794,9 @@ class ChessBoard {
     if (kingPos == null) return false;
 
     // 从将/帅格反向判断是否被“对方颜色”棋子攻击
-    final foeColor =
-    color == ChessColor.red ? ChessColor.black : ChessColor.red;
+    final foeColor = color == ChessColor.red
+        ? ChessColor.black
+        : ChessColor.red;
     return _isSquareAttackedBy(kingPos.x, kingPos.y, foeColor);
   }
 
@@ -884,8 +949,7 @@ class ChessBoard {
         final tr = recentMoveData[o + 2];
         final tc = recentMoveData[o + 3];
         if (fr < 0 || fc < 0 || tr < 0 || tc < 0) continue;
-        final move =
-        Move(from: Point<int>(fr, fc), to: Point<int>(tr, tc));
+        final move = Move(from: Point<int>(fr, fc), to: Point<int>(tr, tc));
         board.history.add(MoveRecord(move: move));
         board.lastMove = move;
         restored++;

@@ -2,8 +2,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
-import '../chess_board.dart';
-import '../chess_model.dart';
+import '../core/chess_board.dart';
+import '../core/chess_model.dart';
 import 'board_metrics.dart';
 import 'chess_grid_painter.dart';
 import 'chess_piece_widget.dart';
@@ -68,7 +68,9 @@ class ChessBoardWidget extends StatelessWidget {
         if (piece == null) continue;
 
         final disp = BoardMetrics.toDisplay(
-            Point<int>(r, c), flip); // 显示坐标（真实行列经 180° 反演）
+          Point<int>(r, c),
+          flip,
+        ); // 显示坐标（真实行列经 180° 反演）
         final left = px + disp.y * cw - radius;
         final top = py + disp.x * ch - radius;
         final isSelected = selectedPoint?.x == r && selectedPoint?.y == c;
@@ -117,7 +119,7 @@ class ChessBoardWidget extends StatelessWidget {
               height: dotSize * 2,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.green.shade600.withOpacity(0.7),
+                color: Colors.green.shade600.withValues(alpha: 0.7),
               ),
             ),
           ),

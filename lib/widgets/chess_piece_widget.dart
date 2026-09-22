@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../chess_model.dart';
+import '../core/chess_model.dart';
 
 class ChessPieceWidget extends StatelessWidget {
   final ChessPiece piece;
@@ -53,8 +53,8 @@ class ChessPieceWidget extends StatelessWidget {
 
   Widget _buildDarkPiece() {
     final bgColor = piece.getEffectiveColor(mode, row) == ChessColor.red
-        ? Colors.red.shade900.withOpacity(0.55)
-        : Colors.grey.shade800.withOpacity(0.55);
+        ? Colors.red.shade900.withValues(alpha: 0.55)
+        : Colors.grey.shade800.withValues(alpha: 0.55);
 
     return Container(
       width: radius * 2,
@@ -71,7 +71,7 @@ class ChessPieceWidget extends StatelessWidget {
         child: Text(
           '?',
           style: TextStyle(
-            color: Colors.white.withOpacity(0.8),
+            color: Colors.white.withValues(alpha: 0.8),
             fontSize: radius * 1.1,
             fontWeight: FontWeight.bold,
           ),

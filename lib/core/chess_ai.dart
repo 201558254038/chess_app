@@ -127,34 +127,49 @@ class ChessAI {
 
   /// 马的 8 个攻击偏移（从被攻击格反向指向马位，行、列两步组合）
   static const List<List<int>> _knightAttackOffsets = [
-    [-2, -1], [-2, 1], [-1, -2], [-1, 2],
-    [1, -2], [1, 2], [2, -1], [2, 1],
+    [-2, -1],
+    [-2, 1],
+    [-1, -2],
+    [-1, 2],
+    [1, -2],
+    [1, 2],
+    [2, -1],
+    [2, 1],
   ];
 
   /// 直线四向（车/炮/将的控制方向）
   static const List<List<int>> _orthogonalDirs = [
-    [-1, 0], [1, 0], [0, -1], [0, 1],
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
   ];
 
   /// 斜线四向（士/象的攻击方向）
   static const List<List<int>> _diagonalDirs = [
-    [-1, -1], [-1, 1], [1, -1], [1, 1],
+    [-1, -1],
+    [-1, 1],
+    [1, -1],
+    [1, 1],
   ];
 
   /// 判断格 (r,c) 是否被 attacker 颜色的棋子攻击（“能吃掉”即算，
   /// 不校验送将等合法性；暗棋未翻明子按 positionType/半场归属近似）。
   /// 轻量反向射线扫描：按 兵→马→直线(车/将/炮)→斜线(士/象) 顺序，找到即短路返回
-  static bool _isAttackedBy(ChessBoard board,
-      int r,
-      int c,
-      ChessColor attacker,) {
+  static bool _isAttackedBy(
+    ChessBoard board,
+    int r,
+    int c,
+    ChessColor attacker,
+  ) {
     // (rr,cc) 处是否恰好是指定类型且属于 attacker 方的棋子（含暗棋近似）
     bool foe(int rr, int cc, ChessType type) {
       if (rr < 0 || rr > 9 || cc < 0 || cc > 8) return false;
       final p = board.pieces[rr][cc];
       if (p == null) return false;
-      final color =
-      board.isDarkMode ? p.getEffectiveColor(board.mode, rr) : p.color;
+      final color = board.isDarkMode
+          ? p.getEffectiveColor(board.mode, rr)
+          : p.color;
       if (color != attacker) return false;
       final t = board.isDarkMode && !p.revealed ? p.positionType : p.type;
       return t == type;
@@ -178,8 +193,7 @@ class ChessAI {
 
     // 2. 马：反查 8 个马位，马腿（朝目标方向的第一步）未被堵则攻击成立
     for (final d in _knightAttackOffsets) {
-      final hr = r + d[0],
-          hc = c + d[1];
+      final hr = r + d[0], hc = c + d[1];
       if (!foe(hr, hc, ChessType.knight)) continue;
       final legR = hr + (d[0].abs() == 2 ? -d[0].sign : 0);
       final legC = hc + (d[1].abs() == 2 ? -d[1].sign : 0);
@@ -189,25 +203,33 @@ class ChessAI {
     // 3. 直线四向：第一个子若是敌车（或紧邻敌将）→ 被攻击；
     //    借第一个子当炮架，第二个子若是敌炮 → 被攻击
     for (final d in _orthogonalDirs) {
-      int rr = r + d[0],
-          cc = c + d[1];
-      while (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+      int rr = r + d[0], cc = c + d[1];
+      while (rr >= 0 &&
+          rr <= 9 &&
+          cc >= 0 &&
+          cc <= 8 &&
           board.pieces[rr][cc] == null) {
         rr += d[0];
         cc += d[1];
       }
       if (rr < 0 || rr > 9 || cc < 0 || cc > 8) continue;
       if (foe(rr, cc, ChessType.rook)) return true;
-      if ((rr - r).abs() + (cc - c).abs() == 1 &&
-          foe(rr, cc, ChessType.king)) return true;
+      if ((rr - r).abs() + (cc - c).abs() == 1 && foe(rr, cc, ChessType.king))
+        return true;
       rr += d[0];
       cc += d[1];
-      while (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+      while (rr >= 0 &&
+          rr <= 9 &&
+          cc >= 0 &&
+          cc <= 8 &&
           board.pieces[rr][cc] == null) {
         rr += d[0];
         cc += d[1];
       }
-      if (rr >= 0 && rr <= 9 && cc >= 0 && cc <= 8 &&
+      if (rr >= 0 &&
+          rr <= 9 &&
+          cc >= 0 &&
+          cc <= 8 &&
           foe(rr, cc, ChessType.cannon)) {
         return true;
       }
@@ -217,17 +239,19 @@ class ChessAI {
     for (final d in _diagonalDirs) {
       if (foe(r + d[0], c + d[1], ChessType.advisor)) return true;
       if (foe(r + 2 * d[0], c + 2 * d[1], ChessType.elephant) &&
-          board.pieces[r + d[0]][c + d[1]] == null) return true;
+          board.pieces[r + d[0]][c + d[1]] == null)
+        return true;
     }
     return false;
   }
 
   /// 获取 AI 的最佳走法（对外主入口）
   /// [board] 当前棋盘，[aiColor] AI 方颜色，[difficulty] 难度
-  static Move? getBestMove(ChessBoard board,
-      ChessColor aiColor, {
-        AIDifficulty difficulty = AIDifficulty.medium,
-      }) {
+  static Move? getBestMove(
+    ChessBoard board,
+    ChessColor aiColor, {
+    AIDifficulty difficulty = AIDifficulty.medium,
+  }) {
     // 获取 AI 方所有安全合法走法
     List<Move> allMoves = _getAllSafeMoves(board, aiColor);
     if (allMoves.isEmpty) return null;
@@ -239,7 +263,11 @@ class ChessAI {
 
     if (difficulty == AIDifficulty.medium) {
       return _getBestMoveWithDepth(
-          board, aiColor, allMoves, depth: 2); // 深度 2 + 静态搜索已足够聪明
+        board,
+        aiColor,
+        allMoves,
+        depth: 2,
+      ); // 深度 2 + 静态搜索已足够聪明
     }
 
     // 困难难度使用深度 3（若觉得不够难再加迭代加深）
@@ -248,11 +276,12 @@ class ChessAI {
 
   /// 按指定搜索深度获取最佳走法
   /// 遍历所有走法，用 Minimax 算法评估每个走法的分数，返回分数最高的走法
-  static Move? _getBestMoveWithDepth(ChessBoard board,
-      ChessColor aiColor,
-      List<Move> allMoves, {
-        required int depth,
-      }) {
+  static Move? _getBestMoveWithDepth(
+    ChessBoard board,
+    ChessColor aiColor,
+    List<Move> allMoves, {
+    required int depth,
+  }) {
     Move? bestMove;
     int bestScore = -9999999; // 最佳分数初始化为极小值
     int alpha = -9999999; // Alpha-Beta 剪枝的下界
@@ -293,13 +322,14 @@ class ChessAI {
 
       // 递归搜索对手的最佳应对
       int score = _minimax(
-          board,
-          depth - 1,
-          alpha,
-          beta,
-          false,
-          aiColor,
-          visitedPositions);
+        board,
+        depth - 1,
+        alpha,
+        beta,
+        false,
+        aiColor,
+        visitedPositions,
+      );
       score -= reversalPenalty; // 扣除来回走惩罚分
 
       // 还原棋盘
@@ -351,8 +381,13 @@ class ChessAI {
   /// 将 _minimax 结果写入置换表；key 为 null（表未启用或叶子节点）
   /// 或搜索已超时（结果不完整，存表会污染）时跳过；同局面保留更深的结果。
   /// [bestMove] 为该节点得出的最优/截断着法，供后续更深迭代排序时优先试走（PV 提示）
-  static void _ttStore(int? key, int depth, int score, int flag,
-      [Move? bestMove]) {
+  static void _ttStore(
+    int? key,
+    int depth,
+    int score,
+    int flag, [
+    Move? bestMove,
+  ]) {
     if (key == null || _tt == null || _timeUp) return;
     if (_tt!.length >= _ttMaxEntries) _tt!.clear(); // 容量保护：整表清空
     final old = _tt![key];
@@ -375,21 +410,21 @@ class ChessAI {
   /// 超时则采用“最后一个算完的深度”结果；保证总耗时≈预算，不会失控；
   /// 第一层（深度1）永不超时，确保任何设备再慢也能走出一手合理棋；
   /// 候选池内随机选择；开局阶段配合根节点随机抖动，避免每局走完全相同的开局
-  static Move? getBestMoveTimed(ChessBoard board,
-      ChessColor aiColor, {
-        required int maxDepth,
-        required int timeLimitMs,
-        List<String>? logSink,
-        Random? rng,
-      }) {
+  static Move? getBestMoveTimed(
+    ChessBoard board,
+    ChessColor aiColor, {
+    required int maxDepth,
+    required int timeLimitMs,
+    List<String>? logSink,
+    Random? rng,
+  }) {
     List<Move> allMoves = _getAllSafeMoves(board, aiColor);
     if (allMoves.isEmpty) return null;
     if (allMoves.length == 1) return allMoves.first;
     if (maxDepth < 1) return allMoves.first;
 
     final random = rng ?? Random();
-    _searchWatch = Stopwatch()
-      ..start();
+    _searchWatch = Stopwatch()..start();
     _timeBudgetMs = timeLimitMs;
     _timeUp = false;
     _tt = useTT ? <int, _TTEntry>{} : null; // 每次走棋独立建表
@@ -406,18 +441,25 @@ class ChessAI {
         if (depth > 1 && _isTimeUp()) break;
         final layerStart = _searchWatch!.elapsedMilliseconds;
         final nodeStart = _nodesSearched;
-        final scored = _searchRoot(board, aiColor, allMoves, depth,
-            rng: random);
+        final scored = _searchRoot(
+          board,
+          aiColor,
+          allMoves,
+          depth,
+          rng: random,
+        );
         if (scored == null) {
           // 本层超时，结果不完整，沿用上一层
           _log('[AI] depth=$depth timed out, keep depth=${depth - 1}');
           break;
         }
         best = _pickAmongBest(scored, random);
-        _log('[AI] depth=$depth best=${scored.first.score} '
-            'layer=${_searchWatch!.elapsedMilliseconds - layerStart}ms '
-            'nodes=${_nodesSearched - nodeStart} '
-            'elapsed=${_searchWatch!.elapsedMilliseconds}ms');
+        _log(
+          '[AI] depth=$depth best=${scored.first.score} '
+          'layer=${_searchWatch!.elapsedMilliseconds - layerStart}ms '
+          'nodes=${_nodesSearched - nodeStart} '
+          'elapsed=${_searchWatch!.elapsedMilliseconds}ms',
+        );
         if (scored.first.score >= mateScore - 100) break; // 已找到必胜杀局
       }
     } finally {
@@ -436,12 +478,13 @@ class ChessAI {
   /// 按分数降序排列后，返回与最高分同分的最佳走法池（至少含 1 个）；
   /// 开局阶段传入 rng 时每着叠加固定随机抖动，用运气打破确定性开局；
   /// 搜索中途超时返回 null（该层结果作废，由上一层结果兜底）
-  static List<_ScoredMove>? _searchRoot(ChessBoard board,
-      ChessColor aiColor,
-      List<Move> allMoves,
-      int depth, {
-        Random? rng,
-      }) {
+  static List<_ScoredMove>? _searchRoot(
+    ChessBoard board,
+    ChessColor aiColor,
+    List<Move> allMoves,
+    int depth, {
+    Random? rng,
+  }) {
     // 根节点已改为逐着独立全窗口：qsearch 的 `standPat<=alpha→return alpha`
     // fail-hard 边界回显 + 根节点 `alpha=score` 跨着抬升 + 开局 jitter 三者曾
     // 构成“棘轮”，把根 alpha 从中残局真值抬到虚高数百、所有推卒只是
@@ -502,14 +545,15 @@ class ChessAI {
       // 独立全窗口彻底斩断该耦合，代价是根层失去跨着剪枝、节点数上升，
       // 靠迭代加深+时间预算兜底，正确性优先。
       final trueScore = _minimax(
-          board,
-          depth - 1,
-          -9999999,
-          beta,
-          false,
-          aiColor,
-          visitedPositions,
-          ply: 1);
+        board,
+        depth - 1,
+        -9999999,
+        beta,
+        false,
+        aiColor,
+        visitedPositions,
+        ply: 1,
+      );
       final score = trueScore - reversalPenalty + jitter; // 扣来回走、叠开局抖动
 
       // 还原棋盘
@@ -537,11 +581,9 @@ class ChessAI {
   static int _reversalPenalty(ChessBoard board, Move move) {
     if (board.history.length >= 2) {
       final aiPrevMove = board.history[board.history.length - 2].move;
-      if (move.from.x == aiPrevMove.to.x &&
-          move.from.y == aiPrevMove.to.y) {
+      if (move.from.x == aiPrevMove.to.x && move.from.y == aiPrevMove.to.y) {
         // 又要动上一刚动过的子：先区分是否原路退回
-        if (move.to.x == aiPrevMove.from.x &&
-            move.to.y == aiPrevMove.from.y) {
+        if (move.to.x == aiPrevMove.from.x && move.to.y == aiPrevMove.from.y) {
           return 500; // 完全互逆，来回空转
         }
         return 40; // 同子连走
@@ -575,15 +617,16 @@ class ChessAI {
   /// [depth] 剩余搜索深度，[alpha] 下界，[beta] 上界
   /// [isMaximizing] 当前是否为最大化方（AI 方）
   /// [aiColor] AI 方颜色，[visitedPositions] 已访问局面集合
-  static int _minimax(ChessBoard board,
-      int depth,
-      int alpha,
-      int beta,
-      bool isMaximizing,
-      ChessColor aiColor,
-      Set<int> visitedPositions, {
-        int ply = 0,
-      }) {
+  static int _minimax(
+    ChessBoard board,
+    int depth,
+    int alpha,
+    int beta,
+    bool isMaximizing,
+    ChessColor aiColor,
+    Set<int> visitedPositions, {
+    int ply = 0,
+  }) {
     // 确定当前走棋方（行棋方信息同时供超时评估的挂兵判定使用）
     ChessColor currentTurn = isMaximizing
         ? aiColor
@@ -643,19 +686,24 @@ class ChessAI {
     // 搜索深度耗尽，进入静态搜索
     if (depth == 0) {
       return _quiescenceSearch(
-          board,
-          alpha,
-          beta,
-          isMaximizing,
-          aiColor,
-          3,
-          visitedPositions);
+        board,
+        alpha,
+        beta,
+        isMaximizing,
+        aiColor,
+        3,
+        visitedPositions,
+      );
     }
 
     visitedPositions.add(posKey);
 
-    _sortMoves(board, moves, ttMove: ttMove,
-        ply: ply); // 走法排序（PV 优先 + MVV-LVA + killer/history）
+    _sortMoves(
+      board,
+      moves,
+      ttMove: ttMove,
+      ply: ply,
+    ); // 走法排序（PV 优先 + MVV-LVA + killer/history）
 
     if (isMaximizing) {
       // 最大化方：取所有走法中的最高分
@@ -684,14 +732,15 @@ class ChessAI {
 
         // 递归搜索对手
         int eval = _minimax(
-            board,
-            depth - 1,
-            alpha,
-            beta,
-            false,
-            aiColor,
-            visitedPositions,
-            ply: ply + 1);
+          board,
+          depth - 1,
+          alpha,
+          beta,
+          false,
+          aiColor,
+          visitedPositions,
+          ply: ply + 1,
+        );
 
         // 还原棋盘
         board.pieces[move.from.x][move.from.y] = movingPiece;
@@ -704,8 +753,13 @@ class ChessAI {
         }
         alpha = max(alpha, maxEval);
         if (beta <= alpha) {
-          if (backup == null) _recordQuietCutoff(
-              board, move, ply, depth); // 安静着截断→记 killer/history
+          if (backup == null)
+            _recordQuietCutoff(
+              board,
+              move,
+              ply,
+              depth,
+            ); // 安静着截断→记 killer/history
           break; // Beta 剪枝
         }
       }
@@ -743,14 +797,15 @@ class ChessAI {
 
         // 递归搜索对手
         int eval = _minimax(
-            board,
-            depth - 1,
-            alpha,
-            beta,
-            true,
-            aiColor,
-            visitedPositions,
-            ply: ply + 1);
+          board,
+          depth - 1,
+          alpha,
+          beta,
+          true,
+          aiColor,
+          visitedPositions,
+          ply: ply + 1,
+        );
 
         // 还原棋盘
         board.pieces[move.from.x][move.from.y] = movingPiece;
@@ -763,8 +818,13 @@ class ChessAI {
         }
         beta = min(beta, minEval);
         if (beta <= alpha) {
-          if (backup == null) _recordQuietCutoff(
-              board, move, ply, depth); // 安静着截断→记 killer/history
+          if (backup == null)
+            _recordQuietCutoff(
+              board,
+              move,
+              ply,
+              depth,
+            ); // 安静着截断→记 killer/history
           break; // Alpha 剪枝
         }
       }
@@ -781,13 +841,15 @@ class ChessAI {
   /// 静态搜索（Quiescence Search）
   /// 在搜索深度耗尽后，只继续搜索吃子类走法，避免因吃子导致的评估不准确
   /// [qDepth] 静态搜索剩余深度上限
-  static int _quiescenceSearch(ChessBoard board,
-      int alpha,
-      int beta,
-      bool isMaximizing,
-      ChessColor aiColor,
-      int qDepth,
-      Set<int> visitedPositions,) {
+  static int _quiescenceSearch(
+    ChessBoard board,
+    int alpha,
+    int beta,
+    bool isMaximizing,
+    ChessColor aiColor,
+    int qDepth,
+    Set<int> visitedPositions,
+  ) {
     // 本节点行棋方（isMaximizing 与 AI 方严格对应）
     final mover = isMaximizing
         ? aiColor
@@ -839,8 +901,7 @@ class ChessAI {
         // 暗棋模式自曝检测
         if (board.isDarkMode) {
           movingPiece.revealed = true;
-          if (board.isKingInCheck(mover) ||
-              board.areKingsFacingEachOther()) {
+          if (board.isKingInCheck(mover) || board.areKingsFacingEachOther()) {
             board.pieces[move.from.x][move.from.y] = movingPiece;
             board.pieces[move.to.x][move.to.y] = backup;
             movingPiece.revealed = wasRevealed;
@@ -850,13 +911,14 @@ class ChessAI {
 
         // 递归静态搜索
         int score = _quiescenceSearch(
-            board,
-            alpha,
-            beta,
-            false,
-            aiColor,
-            qDepth - 1,
-            visitedPositions);
+          board,
+          alpha,
+          beta,
+          false,
+          aiColor,
+          qDepth - 1,
+          visitedPositions,
+        );
 
         // 还原棋盘
         board.pieces[move.from.x][move.from.y] = movingPiece;
@@ -900,8 +962,7 @@ class ChessAI {
         // 暗棋模式自曝检测
         if (board.isDarkMode) {
           movingPiece.revealed = true;
-          if (board.isKingInCheck(mover) ||
-              board.areKingsFacingEachOther()) {
+          if (board.isKingInCheck(mover) || board.areKingsFacingEachOther()) {
             board.pieces[move.from.x][move.from.y] = movingPiece;
             board.pieces[move.to.x][move.to.y] = backup;
             movingPiece.revealed = wasRevealed;
@@ -911,13 +972,14 @@ class ChessAI {
 
         // 递归静态搜索
         int score = _quiescenceSearch(
-            board,
-            alpha,
-            beta,
-            true,
-            aiColor,
-            qDepth - 1,
-            visitedPositions);
+          board,
+          alpha,
+          beta,
+          true,
+          aiColor,
+          qDepth - 1,
+          visitedPositions,
+        );
 
         // 还原棋盘
         board.pieces[move.from.x][move.from.y] = movingPiece;
@@ -939,8 +1001,12 @@ class ChessAI {
   /// 优先级由高到低：1) 置换表 PV 着（上次迭代的最优着）；2) 吃子按 MVV-LVA；
   /// 3) killer 杀手着（同层曾引发截断的安静着）；4) history 历史分（某子走到某格
   /// 的累计截断次数）。安静着占多数且无子力价值可排，killer/history 专为收窄其顺序。
-  static void _sortMoves(ChessBoard board, List<Move> moves,
-      {Move? ttMove, int ply = 0}) {
+  static void _sortMoves(
+    ChessBoard board,
+    List<Move> moves, {
+    Move? ttMove,
+    int ply = 0,
+  }) {
     int orderValue(Move m) {
       // 1) PV / 置换表着法：最高优先
       if (ttMove != null && _sameMove(ttMove, m)) return 100000000;
@@ -984,15 +1050,19 @@ class ChessAI {
   /// 两个走法起终点是否完全相同（killer 去重与 PV 命中判定用）
   static bool _sameMove(Move a, Move b) =>
       a.from.x == b.from.x &&
-          a.from.y == b.from.y &&
-          a.to.x == b.to.x &&
-          a.to.y == b.to.y;
+      a.from.y == b.from.y &&
+      a.to.x == b.to.x &&
+      a.to.y == b.to.y;
 
   /// 某安静着引发 beta 截断时记录：插入该层 killer 槽（去重、旧值下移），
   /// 并按剩余深度平方累加 history[棋种][目标格]，供后续节点排序优先试走。
   /// 必须在棋盘已还原（走子 undo 之后）调用：此时 move.from 处即原动着。
-  static void _recordQuietCutoff(ChessBoard board, Move move, int ply,
-      int depth) {
+  static void _recordQuietCutoff(
+    ChessBoard board,
+    Move move,
+    int ply,
+    int depth,
+  ) {
     if (_killers != null && ply < _killers!.length) {
       final slots = _killers![ply];
       if (slots[0] == null || !_sameMove(slots[0]!, move)) {
@@ -1028,8 +1098,11 @@ class ChessAI {
   /// 综合考虑：棋子基础价值 + 位置价值(PST) + 无保护受攻击兵的挂兵惩罚
   /// [mover] 该叶子的行棋方：挂兵只对“非行棋方”计分——行棋方的兵
   /// 他下步可逃/可保，此刻被盯住只是虚惊，不该扣（消除推卒振荡噪声）
-  static int evaluateBoard(ChessBoard board, ChessColor aiColor,
-      {ChessColor? mover}) {
+  static int evaluateBoard(
+    ChessBoard board,
+    ChessColor aiColor, {
+    ChessColor? mover,
+  }) {
     int score = 0;
     // 开局发展激励窗口：全局前 12 回合（24 半步）内大子守初始位小扣分，
     // 促使尽快出子协同而不是围着已出动的子转圈；
@@ -1091,12 +1164,7 @@ class ChessAI {
         // 偶数深度下 AI 无暇应答，任何大子活动都背着地雷，实测导致
         // “只敢推卒、被吃不回”的畏缩症；而吃兵被静态搜索排除，需静态惩罚补漏
         if (evalType == ChessType.pawn) {
-          occupied.add([
-            r,
-            c,
-            evalColor == ChessColor.red ? 0 : 1,
-            baseVal,
-          ]);
+          occupied.add([r, c, evalColor == ChessColor.red ? 0 : 1, baseVal]);
         }
       }
     }
@@ -1104,11 +1172,9 @@ class ChessAI {
     // —— 挂兵惩罚：被对方攻击且无己方保护的兵，扣半个兵值。
     // 大子送子由搜索按完整子力价清算，这里只补静态搜索看不见吃兵的漏 ——
     for (final info in occupied) {
-      final r = info[0],
-          c = info[1];
+      final r = info[0], c = info[1];
       final owner = info[2] == 0 ? ChessColor.red : ChessColor.black;
-      final foe =
-      owner == ChessColor.red ? ChessColor.black : ChessColor.red;
+      final foe = owner == ChessColor.red ? ChessColor.black : ChessColor.red;
       if (mover != null && owner == mover) continue; // 行棋方可应救，非即时损失
       if (_isAttackedBy(board, r, c, foe) &&
           !_isAttackedBy(board, r, c, owner)) {

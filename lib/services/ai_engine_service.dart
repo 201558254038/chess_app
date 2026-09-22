@@ -11,9 +11,9 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
-import '../chess_ai.dart';
-import '../chess_board.dart';
-import '../chess_model.dart';
+import '../core/chess_ai.dart';
+import '../core/chess_board.dart';
+import '../core/chess_model.dart';
 import 'ai_log.dart';
 
 /// 传给后台 Isolate 的搜索请求（全部为可安全拷贝的简单类型）

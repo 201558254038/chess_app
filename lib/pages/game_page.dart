@@ -6,9 +6,9 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../chess_ai.dart';
-import '../chess_board.dart';
-import '../chess_model.dart';
+import '../core/chess_ai.dart';
+import '../core/chess_board.dart';
+import '../core/chess_model.dart';
 import '../services/ai_engine_service.dart';
 import '../services/sound_service.dart';
 import '../widgets/ai_log_sheet.dart';
@@ -247,83 +247,20 @@ class _ChessGamePageState extends State<ChessGamePage> {
     return BoardMetrics.toDisplay(Point<int>(dispRow, dispCol), _flipped);
   }
 
-  /// 暗棋模式：统一单击处理
-  /// 交互逻辑：未选中时选中己方棋子；已选中时若点击合法目标则走子，否则切换选中或取消
-  void _handleDarkTap(TapDownDetails details, BuildContext context) {
-    if (_isGameOver || (!widget.isPvP && _currentTurn == _aiColor)) return;
+  /// (row, col) 处棋子的归属颜色：
+  /// 暗棋按翻明状态/半场归属（未翻明子由行号定色），普通模式即棋子自身颜色
+  ChessColor _effectiveColorOf(ChessPiece piece, int row) => _board.isDarkMode
+      ? piece.getEffectiveColor(_board.mode, row)
+      : piece.color;
 
-    final renderBox = context.findRenderObject() as RenderBox;
-    final pos = _parseBoardPosition(details.localPosition, renderBox.size);
-    if (pos == null) return;
-
-    final row = pos.x;
-    final col = pos.y;
-
-    setState(() {
-      final clickedPiece = _board.pieces[row][col];
-
-      // 未选中任何棋子
-      if (_selectedPoint == null) {
-        if (clickedPiece != null) {
-          ChessColor effColor = clickedPiece.getEffectiveColor(
-            _board.mode,
-            row,
-          );
-          if (effColor == _currentTurn) {
-            _selectedPoint = Point<int>(row, col);
-          }
-        }
-        return;
-      }
-
-      final fromRow = _selectedPoint!.x;
-      final fromCol = _selectedPoint!.y;
-      final selectedPiece = _board.pieces[fromRow][fromCol];
-      if (selectedPiece == null) {
-        _selectedPoint = null;
-        return;
-      }
-
-      List<Point<int>> legalMoves = _board.getSafeLegalMoves(fromRow, fromCol);
-      final targetPoint = Point(row, col);
-
-      // 规则2：在合法走法路径内 → 走子/吃子
-      if (legalMoves.contains(targetPoint)) {
-        _board.makeMove(fromRow, fromCol, row, col);
-        _selectedPoint = null;
-        _currentTurn = _currentTurn == ChessColor.red
-            ? ChessColor.black
-            : ChessColor.red;
-        _checkGameOver();
-        _afterMove();
-        return;
-      }
-
-      // 规则4：己方另一颗可走棋子（明棋或暗子）→ 切换选中
-      if (clickedPiece != null) {
-        ChessColor effColor = clickedPiece.getEffectiveColor(_board.mode, row);
-        if (effColor == _currentTurn) {
-          _selectedPoint = Point<int>(row, col);
-          return;
-        }
-      }
-
-      // 规则5：不可达的空白或敌方棋子 → 取消选中
-      _selectedPoint = null;
-    });
-
-    if (!_isGameOver && !widget.isPvP && _currentTurn == _aiColor) {
-      Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
-    }
-  }
-
-  /// 普通模式：处理棋盘单击交互
-  /// 流程：未选中 → 选中己方棋子；已选中 → 点击同位置取消 / 点击己方其他棋子切换 / 点击合法目标走子
+  /// 统一的棋盘单击处理（普通/暗棋 × 人人/人机 共用一套交互）
+  /// 流程：未选中 → 选中己方棋子；已选中 → 点自身取消 / 点合法目标走子 /
+  /// 点己方其他棋子切换选中 / 其余（空点、不可达敌子）取消选中
   void _handleTap(TapDownDetails details, BuildContext context) {
     // 游戏结束或人机模式下轮到 AI 时，忽略玩家点击
     if (_isGameOver || (!widget.isPvP && _currentTurn == _aiColor)) return;
 
-    final RenderBox renderBox = context.findRenderObject() as RenderBox;
+    final renderBox = context.findRenderObject() as RenderBox;
     final pos = _parseBoardPosition(details.localPosition, renderBox.size);
     if (pos == null) return;
     final row = pos.x;
@@ -334,77 +271,60 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
       // 未选中任何棋子：尝试选中当前回合方的棋子
       if (_selectedPoint == null) {
-        bool canSelect = false;
-        if (clickedPiece != null) {
-          ChessColor effColor = _board.isDarkMode
-              ? clickedPiece.getEffectiveColor(_board.mode, row)
-              : clickedPiece.color;
-          canSelect = effColor == _currentTurn;
-        }
-        if (canSelect) {
+        if (clickedPiece != null &&
+            _effectiveColorOf(clickedPiece, row) == _currentTurn) {
           _selectedPoint = Point<int>(row, col);
         }
-      } else {
-        // 已有选中棋子
-        final fromRow = _selectedPoint!.x;
-        final fromCol = _selectedPoint!.y;
-        final selectedPiece = _board.pieces[fromRow][fromCol];
-
-        // 选中棋子不存在（异常情况），清空选中
-        if (selectedPiece == null) {
-          _selectedPoint = null;
-          return;
-        }
-
-        // 点击已选中棋子本身 → 取消选中
-        if (fromRow == row && fromCol == col) {
-          _selectedPoint = null;
-        } else {
-          // 点击己方其他棋子 → 切换选中
-          ChessColor selectedEffColor = _board.isDarkMode
-              ? selectedPiece.getEffectiveColor(_board.mode, fromRow)
-              : selectedPiece.color;
-
-          if (clickedPiece != null) {
-            ChessColor clickedEffColor = _board.isDarkMode
-                ? clickedPiece.getEffectiveColor(_board.mode, row)
-                : clickedPiece.color;
-            if (clickedEffColor == selectedEffColor) {
-              _selectedPoint = Point<int>(row, col);
-              return;
-            }
-          }
-
-          // 点击目标为合法走法 → 执行走子
-          List<Point<int>> safeMoves = _board.getSafeLegalMoves(
-            fromRow,
-            fromCol,
-          );
-          bool legal = safeMoves.contains(Point(row, col));
-
-          if (legal) {
-            _board.makeMove(fromRow, fromCol, row, col);
-            _selectedPoint = null;
-
-            // 走子后切换回合到对方
-            _currentTurn = _currentTurn == ChessColor.red
-                ? ChessColor.black
-                : ChessColor.red;
-
-            _checkGameOver();
-            _afterMove();
-
-            if (!_isGameOver) {
-              if (!widget.isPvP && _currentTurn == _aiColor) {
-                Future.delayed(const Duration(milliseconds: 300), () {
-                  _makeAIMove();
-                });
-              }
-            }
-          }
-        }
+        return;
       }
+
+      final fromRow = _selectedPoint!.x;
+      final fromCol = _selectedPoint!.y;
+      final selectedPiece = _board.pieces[fromRow][fromCol];
+
+      // 选中棋子不存在（异常情况），清空选中
+      if (selectedPiece == null) {
+        _selectedPoint = null;
+        return;
+      }
+
+      // 点击已选中棋子本身 → 取消选中
+      if (fromRow == row && fromCol == col) {
+        _selectedPoint = null;
+        return;
+      }
+
+      // 点击合法目标 → 走子/吃子
+      // （合法目标必不为己方占位，故与"切换选中"分支无冲突，顺序无关）
+      if (_board
+          .getSafeLegalMoves(fromRow, fromCol)
+          .contains(Point<int>(row, col))) {
+        _board.makeMove(fromRow, fromCol, row, col);
+        _selectedPoint = null;
+        // 走子后切换回合到对方
+        _currentTurn = _currentTurn == ChessColor.red
+            ? ChessColor.black
+            : ChessColor.red;
+        _checkGameOver();
+        _afterMove();
+        return;
+      }
+
+      // 点击己方另一颗可走棋子（暗棋含明棋与暗子）→ 切换选中
+      if (clickedPiece != null &&
+          _effectiveColorOf(clickedPiece, row) == _currentTurn) {
+        _selectedPoint = Point<int>(row, col);
+        return;
+      }
+
+      // 不可达的空白或敌方棋子 → 取消选中
+      _selectedPoint = null;
     });
+
+    // 走子后轮到 AI → 触发 AI 搜索（人机模式）
+    if (!_isGameOver && !widget.isPvP && _currentTurn == _aiColor) {
+      Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
+    }
   }
 
   /// 触发 AI 走棋：调用 AI 计算最佳走法并执行
@@ -623,9 +543,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       return GestureDetector(
-                        onTapDown: (details) => _board.isDarkMode
-                            ? _handleDarkTap(details, context)
-                            : _handleTap(details, context),
+                        onTapDown: (details) => _handleTap(details, context),
                         child: ChessBoardWidget(
                           board: _board,
                           selectedPoint: _selectedPoint,

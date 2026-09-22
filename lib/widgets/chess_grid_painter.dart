@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../chess_board.dart';
+import '../core/chess_board.dart';
 import 'board_metrics.dart';
 
 class ChessGridPainter extends CustomPainter {
@@ -78,11 +78,7 @@ class ChessGridPainter extends CustomPainter {
     );
   }
 
-  void _drawLastMoveHighlight(
-    Canvas canvas,
-      BoardMetrics metrics,
-    double cw,
-  ) {
+  void _drawLastMoveHighlight(Canvas canvas, BoardMetrics metrics, double cw) {
     if (board.lastMove == null) return;
 
     final radius = cw * 0.44;
@@ -94,7 +90,7 @@ class ChessGridPainter extends CustomPainter {
     final toCenter = metrics.intersectionCenter(to.x, to.y);
 
     final highlightPaint = Paint()
-      ..color = Colors.amber.shade400.withOpacity(0.5)
+      ..color = Colors.amber.shade400.withValues(alpha: 0.5)
       ..style = PaintingStyle.fill;
 
     final borderPaint = Paint()
