@@ -343,6 +343,9 @@ class ChessAI {
   static const bool useTT = true;
   static const int _ttMaxEntries = 200000; // 容量上限：防长时间搜索在手机上内存膨胀
   static Map<int, _TTEntry>? _tt; // 当前搜索的置换表（null 表示未启用）
+  // killer/history：安静着排序启发（安静着占多数且无子力价值可排，靠它们收窄顺序）
+  static List<List<Move?>>? _killers; // 每层最多 2 个曾引发截断的安静着（按 ply 索引）
+  static List<List<int>>? _history; // history[棋种索引 0..6][目标格 0..89]：累计截断次数
   static int _nodesSearched = 0; // 搜索节点计数（性能观察日志用）
 
   /// 将 _minimax 结果写入置换表；key 为 null（表未启用或叶子节点）
@@ -390,6 +393,9 @@ class ChessAI {
     _timeBudgetMs = timeLimitMs;
     _timeUp = false;
     _tt = useTT ? <int, _TTEntry>{} : null; // 每次走棋独立建表
+    // killer/history 表：本次搜索专用，随每次走棋重建/释放（与 _tt 同生命周期）
+    _killers = List.generate(64, (_) => List<Move?>.filled(2, null));
+    _history = List.generate(7, (_) => List<int>.filled(90, 0));
     _nodesSearched = 0;
     _logSink = logSink; // 启用日志收集（随结果带回主线程，供应用内日志面板显示）
 
@@ -419,6 +425,8 @@ class ChessAI {
       _searchWatch = null;
       _timeUp = false;
       _tt = null; // 释放本次走棋的置换表
+      _killers = null; // 释放 killer 表
+      _history = null; // 释放 history 表
       _logSink = null; // 停止日志收集（旧同步兜底路径不经过此处，不受影响）
     }
     return best ?? allMoves.first;
@@ -500,7 +508,8 @@ class ChessAI {
           beta,
           false,
           aiColor,
-          visitedPositions);
+          visitedPositions,
+          ply: 1);
       final score = trueScore - reversalPenalty + jitter; // 扣来回走、叠开局抖动
 
       // 还原棋盘
@@ -572,7 +581,9 @@ class ChessAI {
       int beta,
       bool isMaximizing,
       ChessColor aiColor,
-      Set<int> visitedPositions,) {
+      Set<int> visitedPositions, {
+        int ply = 0,
+      }) {
     // 确定当前走棋方（行棋方信息同时供超时评估的挂兵判定使用）
     ChessColor currentTurn = isMaximizing
         ? aiColor
@@ -643,7 +654,8 @@ class ChessAI {
 
     visitedPositions.add(posKey);
 
-    _sortMoves(board, moves, ttMove: ttMove); // 走法排序优化剪枝（PV 着优先 + MVV-LVA）
+    _sortMoves(board, moves, ttMove: ttMove,
+        ply: ply); // 走法排序（PV 优先 + MVV-LVA + killer/history）
 
     if (isMaximizing) {
       // 最大化方：取所有走法中的最高分
@@ -678,7 +690,8 @@ class ChessAI {
             beta,
             false,
             aiColor,
-            visitedPositions);
+            visitedPositions,
+            ply: ply + 1);
 
         // 还原棋盘
         board.pieces[move.from.x][move.from.y] = movingPiece;
@@ -690,7 +703,11 @@ class ChessAI {
           bestMoveLocal = move;
         }
         alpha = max(alpha, maxEval);
-        if (beta <= alpha) break; // Beta 剪枝
+        if (beta <= alpha) {
+          if (backup == null) _recordQuietCutoff(
+              board, move, ply, depth); // 安静着截断→记 killer/history
+          break; // Beta 剪枝
+        }
       }
       visitedPositions.remove(posKey);
       // 存表并标注边界属性：剪枝截断→下界；未超过查表后窗口下界→上界；否则为精确值
@@ -732,7 +749,8 @@ class ChessAI {
             beta,
             true,
             aiColor,
-            visitedPositions);
+            visitedPositions,
+            ply: ply + 1);
 
         // 还原棋盘
         board.pieces[move.from.x][move.from.y] = movingPiece;
@@ -744,7 +762,11 @@ class ChessAI {
           bestMoveLocal = move;
         }
         beta = min(beta, minEval);
-        if (beta <= alpha) break; // Alpha 剪枝
+        if (beta <= alpha) {
+          if (backup == null) _recordQuietCutoff(
+              board, move, ply, depth); // 安静着截断→记 killer/history
+          break; // Alpha 剪枝
+        }
       }
       visitedPositions.remove(posKey);
       // 存表并标注边界属性（最小化方对称）：剪枝截断→上界；不低于查表后窗口上界→下界；否则精确值
@@ -913,39 +935,78 @@ class ChessAI {
     }
   }
 
-  /// 主搜索走法排序，提升 alpha-beta 剪枝效率（不改变合法着集合，仅调顺序）：
-  /// 1) 置换表 PV 着（上次迭代的最优着）无条件置顶——迭代加深下这是最大提速来源；
-  /// 2) 吃子按 MVV-LVA：被吃子越值钱、己方吃子越便宜越靠前；
-  /// 3) 安静着排在吃子之后。
-  static void _sortMoves(ChessBoard board, List<Move> moves, {Move? ttMove}) {
+  /// 主搜索走法排序，提升 alpha-beta 剪枝效率（不改变合法着集合，仅调顺序）。
+  /// 优先级由高到低：1) 置换表 PV 着（上次迭代的最优着）；2) 吃子按 MVV-LVA；
+  /// 3) killer 杀手着（同层曾引发截断的安静着）；4) history 历史分（某子走到某格
+  /// 的累计截断次数）。安静着占多数且无子力价值可排，killer/history 专为收窄其顺序。
+  static void _sortMoves(ChessBoard board, List<Move> moves,
+      {Move? ttMove, int ply = 0}) {
     int orderValue(Move m) {
-      // PV / 置换表着法：最高优先
-      if (ttMove != null &&
-          m.from.x == ttMove.from.x &&
-          m.from.y == ttMove.from.y &&
-          m.to.x == ttMove.to.x &&
-          m.to.y == ttMove.to.y) {
-        return 100000000;
-      }
+      // 1) PV / 置换表着法：最高优先
+      if (ttMove != null && _sameMove(ttMove, m)) return 100000000;
       final target = board.pieces[m.to.x][m.to.y];
-      if (target == null) return 0; // 安静着
-      // 吃子：MVV-LVA（Most Valuable Victim - Least Valuable Attacker）
-      final victimType = board.isDarkMode && !target.revealed
-          ? target.positionType
-          : target.type;
-      final int victimVal = pieceBaseValues[victimType] ?? 0;
-      int attackerVal = 0;
-      final attacker = board.pieces[m.from.x][m.from.y];
-      if (attacker != null) {
-        final atType = board.isDarkMode && !attacker.revealed
-            ? attacker.positionType
-            : attacker.type;
-        attackerVal = pieceBaseValues[atType] ?? 0;
+      if (target != null) {
+        // 2) 吃子：MVV-LVA（Most Valuable Victim - Least Valuable Attacker）
+        final victimType = board.isDarkMode && !target.revealed
+            ? target.positionType
+            : target.type;
+        final int victimVal = pieceBaseValues[victimType] ?? 0;
+        int attackerVal = 0;
+        final attacker = board.pieces[m.from.x][m.from.y];
+        if (attacker != null) {
+          final atType = board.isDarkMode && !attacker.revealed
+              ? attacker.positionType
+              : attacker.type;
+          attackerVal = pieceBaseValues[atType] ?? 0;
+        }
+        return 1000000 + victimVal * 10 - attackerVal;
       }
-      return 1000000 + victimVal * 10 - attackerVal;
+      // 安静着：3) killer 置顶，其次 4) history 分值（均低于吃子档）
+      if (_killers != null && ply < _killers!.length) {
+        final slots = _killers![ply];
+        if (slots[0] != null && _sameMove(slots[0]!, m)) return 500000;
+        if (slots[1] != null && _sameMove(slots[1]!, m)) return 490000;
+      }
+      if (_history != null) {
+        final p = board.pieces[m.from.x][m.from.y];
+        if (p != null) {
+          int h = _history![_getEvalType(board, p).index][m.to.x * 9 + m.to.y];
+          if (h > 400000) h = 400000; // 封顶，确保安静着仍排在 killer/吃子之下
+          return h;
+        }
+      }
+      return 0;
     }
 
     moves.sort((a, b) => orderValue(b).compareTo(orderValue(a))); // 降序
+  }
+
+  /// 两个走法起终点是否完全相同（killer 去重与 PV 命中判定用）
+  static bool _sameMove(Move a, Move b) =>
+      a.from.x == b.from.x &&
+          a.from.y == b.from.y &&
+          a.to.x == b.to.x &&
+          a.to.y == b.to.y;
+
+  /// 某安静着引发 beta 截断时记录：插入该层 killer 槽（去重、旧值下移），
+  /// 并按剩余深度平方累加 history[棋种][目标格]，供后续节点排序优先试走。
+  /// 必须在棋盘已还原（走子 undo 之后）调用：此时 move.from 处即原动着。
+  static void _recordQuietCutoff(ChessBoard board, Move move, int ply,
+      int depth) {
+    if (_killers != null && ply < _killers!.length) {
+      final slots = _killers![ply];
+      if (slots[0] == null || !_sameMove(slots[0]!, move)) {
+        slots[1] = slots[0];
+        slots[0] = move;
+      }
+    }
+    if (_history != null) {
+      final p = board.pieces[move.from.x][move.from.y];
+      if (p != null) {
+        _history![_getEvalType(board, p).index][move.to.x * 9 + move.to.y] +=
+            depth * depth;
+      }
+    }
   }
 
   /// 获取棋子用于评估的类型（暗棋暗子用 positionType）
