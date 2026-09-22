@@ -331,11 +331,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 搜索在后台 Isolate 中进行（限时迭代加深），不阻塞 UI 线程；
   /// 通过代数校验丢弃悔棋/重开期间产生的过期结果，防止走棋错乱
   void _makeAIMove() async {
+    if (!mounted) return;
     if (_isGameOver || widget.isPvP) return;
     if (_currentTurn != _aiColor) return;
     if (_isAiThinking) return; // 避免重复触发并行搜索
 
-    _isAiThinking = true;
+    // 置位需走 setState，否则顶栏"AI 思考中"指示器不会重建显示
+    setState(() => _isAiThinking = true);
     final generation = ++_aiGeneration;
 
     Move? aiMove;
@@ -347,7 +349,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
         difficulty: widget.difficulty,
       );
     } finally {
-      _isAiThinking = false;
+      if (mounted) setState(() => _isAiThinking = false);
     }
 
     if (!mounted) return;
@@ -508,6 +510,18 @@ class _ChessGamePageState extends State<ChessGamePage> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
+                      // AI 后台搜索期间显示转圈指示，避免长考时疑似卡死
+                      if (!widget.isPvP && _isAiThinking) ...[
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.brown,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       Icon(Icons.circle, color: turnColor, size: 16),
                       const SizedBox(width: 6),
                       Text(

@@ -77,6 +77,9 @@ class ChessBoardWidget extends StatelessWidget {
 
         pieceWidgets.add(
           Positioned(
+            // 以棋子实例为 key：makeMove/undoMove 全程保持实例同一，
+            // 元素与浮起动画状态跟随棋子本体而非所在槽位
+            key: ValueKey<ChessPiece>(piece),
             left: left,
             top: top,
             child: ChessPieceWidget(
