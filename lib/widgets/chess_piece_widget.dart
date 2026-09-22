@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../core/chess_model.dart';
@@ -32,9 +34,16 @@ class ChessPieceWidget extends StatefulWidget {
 }
 
 class _ChessPieceWidgetState extends State<ChessPieceWidget>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _liftController;
   late final CurvedAnimation _lift;
+
+  // 暗棋翻牌进度：0=完全背面，1=完全正面（revealed 变化时双向播放）
+  late final AnimationController _flipController;
+
+  // revealed 快照：棋子实例原地被 board 突变（新旧 widget 同一对象），
+  // didUpdateWidget 里直接比较 old/new 的 revealed 永远相等，必须自行留档
+  late bool _lastRevealed;
 
   @override
   void initState() {
@@ -51,6 +60,13 @@ class _ChessPieceWidgetState extends State<ChessPieceWidget>
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
     );
+    _flipController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+      // 初始同样落在当前翻明态，明棋模式恒为 1（不参与变换）
+      value: widget.piece.revealed ? 1.0 : 0.0,
+    );
+    _lastRevealed = widget.piece.revealed;
   }
 
   @override
@@ -59,61 +75,126 @@ class _ChessPieceWidgetState extends State<ChessPieceWidget>
     if (oldWidget.isSelected != widget.isSelected) {
       widget.isSelected ? _liftController.forward() : _liftController.reverse();
     }
+    if (_lastRevealed != widget.piece.revealed) {
+      _lastRevealed = widget.piece.revealed;
+      // 翻明正向重播整段（背面→正面）；悔棋翻回去则反向
+      widget.piece.revealed
+          ? _flipController.forward(from: 0)
+          : _flipController.reverse(from: 1);
+    }
   }
 
   @override
   void dispose() {
     _lift.dispose();
     _liftController.dispose();
+    _flipController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final piece = widget.piece;
-    final revealed = piece.revealed;
-    final textColor = !revealed
-        ? Colors.white.withValues(alpha: 0.85)
-        : (piece.color == ChessColor.red
-              ? Colors.red.shade900
-              : Colors.black87);
 
     return AnimatedBuilder(
-      animation: _lift,
-      builder: (context, child) {
+      animation: Listenable.merge([_lift, _flipController]),
+      builder: (context, _) {
         final lift = _lift.value;
-        return SizedBox(
-          // 必须用 SizedBox 强制 2r×2r 布局尺寸：CustomPaint 带 child 时其 size 参数会被忽略，
-          // 否则盒子塌缩成 Text 尺寸，painter 拿到的画布变小、圆心计算错位 → 棋子偏离交叉点
-          width: widget.radius * 2,
-          height: widget.radius * 2,
-          child: CustomPaint(
-            painter: _PieceCylinderPainter(
-              radius: widget.radius,
-              isSelected: widget.isSelected,
-              lift: lift,
-              // 暗格背面按归属半场着色（未翻明子由行号定色）
-              darkBacking:
-                  !revealed &&
-                  piece.getEffectiveColor(widget.mode, widget.row) ==
-                      ChessColor.red,
-              isDarkBacking: !revealed,
-            ),
-            // 文字随顶面同步上抬（位移量与 painter 内 liftPx 同一公式）
-            child: Transform.translate(
-              offset: Offset(0, -widget.radius * _kPieceLiftRatio * lift),
-              child: child,
+        // 翻牌进度：前半段显示暗格背面，过半瞬间换面（≥0.5 视为正面），
+        // 稳态下 flipT 恒等于 revealed 的 0/1，明棋模式不受任何影响
+        final flipT = _flipController.value;
+        final revealed = flipT >= 0.5;
+        final textColor = !revealed
+            ? Colors.white.withValues(alpha: 0.85)
+            : (piece.color == ChessColor.red
+                  ? Colors.red.shade900
+                  : Colors.black87);
+        // 绕 Y 轴转角：背面 0°→90°（挤压成一线）→ 正面 -90°→0°（展开），
+        // 两段均为正余弦镜像，避免后半段内容左右镜像
+        final angle = flipT < 0.5
+            ? math.pi / 2 * (flipT * 2)
+            : -math.pi / 2 * (1 - (flipT - 0.5) * 2);
+        return Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.0015) // 轻微透视，挤压边缘带立体感
+            ..rotateY(angle),
+          child: SizedBox(
+            // 必须用 SizedBox 强制 2r×2r 布局尺寸：CustomPaint 带 child 时其 size 参数会被忽略，
+            // 否则盒子塌缩成 Text 尺寸，painter 拿到的画布变小、圆心计算错位 → 棋子偏离交叉点
+            width: widget.radius * 2,
+            height: widget.radius * 2,
+            child: CustomPaint(
+              painter: _PieceCylinderPainter(
+                radius: widget.radius,
+                isSelected: widget.isSelected,
+                lift: lift,
+                // 暗格背面按归属半场着色（未翻明子由行号定色）
+                darkBacking:
+                    !revealed &&
+                    piece.getEffectiveColor(widget.mode, widget.row) ==
+                        ChessColor.red,
+                isDarkBacking: !revealed,
+              ),
+              // 文字随顶面同步上抬（位移量与 painter 内 liftPx 同一公式）
+              child: Transform.translate(
+                offset: Offset(0, -widget.radius * _kPieceLiftRatio * lift),
+                child: Center(
+                  child: Text(
+                    revealed ? piece.name : '?',
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: widget.radius * 1.1,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         );
       },
-      child: Center(
-        child: Text(
-          revealed ? piece.name : '?',
-          style: TextStyle(
-            color: textColor,
-            fontSize: widget.radius * 1.1,
-            fontWeight: FontWeight.bold,
+    );
+  }
+}
+
+/// 阵亡棋子等盘外展示用的迷你棋子：与盘中棋子同一圆柱材质（painter 复用），
+/// 但无浮起/翻牌动画与状态——列表每次重建都是新槽位，挂动画只会产生串位鬼畜
+class ChessPieceMini extends StatelessWidget {
+  final ChessPiece piece;
+  final double radius;
+
+  const ChessPieceMini({super.key, required this.piece, required this.radius});
+
+  @override
+  Widget build(BuildContext context) {
+    // 与盘中棋子同规则：未翻明子不泄露身份
+    final revealed = piece.revealed;
+    return SizedBox(
+      // 同 CustomPaint 带 child 的尺寸约束，防止盒子塌缩致圆心错位
+      width: radius * 2,
+      height: radius * 2,
+      child: CustomPaint(
+        painter: _PieceCylinderPainter(
+          radius: radius,
+          isSelected: false,
+          lift: 0,
+          isDarkBacking: !revealed,
+          // 阵亡展示已知归属颜色：未翻明时按本身颜色配对应半场背色
+          darkBacking: !revealed && piece.color == ChessColor.red,
+        ),
+        child: Center(
+          child: Text(
+            revealed ? piece.name : '?',
+            style: TextStyle(
+              color: !revealed
+                  ? Colors.white.withValues(alpha: 0.85)
+                  : (piece.color == ChessColor.red
+                        ? Colors.red.shade900
+                        : Colors.black87),
+              fontSize: radius * 1.1,
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ),
       ),

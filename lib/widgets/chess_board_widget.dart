@@ -76,10 +76,14 @@ class ChessBoardWidget extends StatelessWidget {
         final isSelected = selectedPoint?.x == r && selectedPoint?.y == c;
 
         pieceWidgets.add(
-          Positioned(
+          // 走子滑行/悔棋滑回：实例 key 使元素跨坐标变化保持，
+          // AnimatedPositioned 自动在 200ms 内平滑补间新旧位置
+          AnimatedPositioned(
             // 以棋子实例为 key：makeMove/undoMove 全程保持实例同一，
             // 元素与浮起动画状态跟随棋子本体而非所在槽位
             key: ValueKey<ChessPiece>(piece),
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeInOut,
             left: left,
             top: top,
             child: ChessPieceWidget(
@@ -172,7 +176,7 @@ class ChessBoardWidget extends StatelessWidget {
         Positioned(
           left: leftX - smallRadius,
           top: startY + i * spacing - smallRadius,
-          child: _EatenPieceWidget(
+          child: ChessPieceMini(
             piece: board.eatenRedPieces[i],
             radius: smallRadius,
           ),
@@ -185,7 +189,7 @@ class ChessBoardWidget extends StatelessWidget {
         Positioned(
           left: rightX - smallRadius,
           top: startY + i * spacing - smallRadius,
-          child: _EatenPieceWidget(
+          child: ChessPieceMini(
             piece: board.eatenBlackPieces[i],
             radius: smallRadius,
           ),
@@ -194,37 +198,5 @@ class ChessBoardWidget extends StatelessWidget {
     }
 
     return eatenWidgets;
-  }
-}
-
-class _EatenPieceWidget extends StatelessWidget {
-  final ChessPiece piece;
-  final double radius;
-
-  const _EatenPieceWidget({required this.piece, required this.radius});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: radius * 2,
-      height: radius * 2,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: const Color(0xFFFFF2DB),
-        border: Border.all(color: Colors.brown.shade600, width: 1.5),
-      ),
-      child: Center(
-        child: Text(
-          piece.name,
-          style: TextStyle(
-            color: piece.color == ChessColor.red
-                ? Colors.red.shade900
-                : Colors.black,
-            fontSize: radius * 1.1,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ),
-    );
   }
 }
