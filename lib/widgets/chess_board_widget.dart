@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../chess_board.dart';
 import '../chess_model.dart';
+import 'board_metrics.dart';
 import 'chess_grid_painter.dart';
 import 'chess_piece_widget.dart';
 
@@ -26,11 +27,11 @@ class ChessBoardWidget extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
-        final metrics = ChessGridPainter.getBoardMetrics(size);
-        final px = metrics['paddingX']!;
-        final py = metrics['paddingY']!;
-        final cw = metrics['cw']!;
-        final ch = metrics['ch']!;
+        final metrics = BoardMetrics.fromSize(size);
+        final px = metrics.paddingX;
+        final py = metrics.paddingY;
+        final cw = metrics.cw;
+        final ch = metrics.ch;
         final pieceRadius = cw * 0.42;
 
         return SizedBox(
@@ -66,10 +67,10 @@ class ChessBoardWidget extends StatelessWidget {
         final piece = board.pieces[r][c];
         if (piece == null) continue;
 
-        final dispRow = flip ? 9 - r : r; // 显示坐标（真实行列经 180° 反演）
-        final dispCol = flip ? 8 - c : c;
-        final left = px + dispCol * cw - radius;
-        final top = py + dispRow * ch - radius;
+        final disp = BoardMetrics.toDisplay(
+            Point<int>(r, c), flip); // 显示坐标（真实行列经 180° 反演）
+        final left = px + disp.y * cw - radius;
+        final top = py + disp.x * ch - radius;
         final isSelected = selectedPoint?.x == r && selectedPoint?.y == c;
 
         pieceWidgets.add(
@@ -101,10 +102,9 @@ class ChessBoardWidget extends StatelessWidget {
     final List<Widget> indicators = [];
     for (final point in legalMoves) {
       final targetPiece = board.pieces[point.x][point.y];
-      final dispRow = flip ? 9 - point.x : point.x; // 显示坐标反演
-      final dispCol = flip ? 8 - point.y : point.y;
-      final centerX = px + dispCol * cw;
-      final centerY = py + dispRow * ch;
+      final disp = BoardMetrics.toDisplay(point, flip); // 显示坐标反演
+      final centerX = px + disp.y * cw;
+      final centerY = py + disp.x * ch;
 
       if (targetPiece == null) {
         final dotSize = cw * 0.15;

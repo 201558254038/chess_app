@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../chess_board.dart';
+import 'board_metrics.dart';
 
 class ChessGridPainter extends CustomPainter {
   final ChessBoard board;
@@ -8,29 +9,16 @@ class ChessGridPainter extends CustomPainter {
 
   ChessGridPainter({required this.board, this.flip = false});
 
-  static Map<String, double> getBoardMetrics(Size size) {
-    double paddingX = size.width / 10;
-    double paddingY = size.height / 11;
-
-    double boardWidth = size.width - paddingX * 2;
-    double boardHeight = size.height - paddingY * 2;
-
-    double cw = boardWidth / 8;
-    double ch = boardHeight / 9;
-
-    return {'paddingX': paddingX, 'paddingY': paddingY, 'cw': cw, 'ch': ch};
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
-    final metrics = getBoardMetrics(size);
-    final px = metrics['paddingX']!;
-    final py = metrics['paddingY']!;
-    final cw = metrics['cw']!;
-    final ch = metrics['ch']!;
+    final metrics = BoardMetrics.fromSize(size);
+    final px = metrics.paddingX;
+    final py = metrics.paddingY;
+    final cw = metrics.cw;
+    final ch = metrics.ch;
 
     _drawGrid(canvas, px, py, cw, ch);
-    _drawLastMoveHighlight(canvas, px, py, cw, ch);
+    _drawLastMoveHighlight(canvas, metrics, cw);
   }
 
   void _drawGrid(Canvas canvas, double px, double py, double cw, double ch) {
@@ -92,20 +80,18 @@ class ChessGridPainter extends CustomPainter {
 
   void _drawLastMoveHighlight(
     Canvas canvas,
-    double px,
-    double py,
+      BoardMetrics metrics,
     double cw,
-    double ch,
   ) {
     if (board.lastMove == null) return;
 
     final radius = cw * 0.44;
 
-    // 翻转视角：lastMove 存的是棋盘真实坐标，需映射到显示坐标（与棋子/命中同一 9-r / 8-c 变换）
-    final fromRow = flip ? 9 - board.lastMove!.from.x : board.lastMove!.from.x;
-    final fromCol = flip ? 8 - board.lastMove!.from.y : board.lastMove!.from.y;
-    final toRow = flip ? 9 - board.lastMove!.to.x : board.lastMove!.to.x;
-    final toCol = flip ? 8 - board.lastMove!.to.y : board.lastMove!.to.y;
+    // 翻转视角：lastMove 存真实坐标，经 toDisplay 映射到显示坐标（与棋子/命中同一变换）
+    final from = BoardMetrics.toDisplay(board.lastMove!.from, flip);
+    final to = BoardMetrics.toDisplay(board.lastMove!.to, flip);
+    final fromCenter = metrics.intersectionCenter(from.x, from.y);
+    final toCenter = metrics.intersectionCenter(to.x, to.y);
 
     final highlightPaint = Paint()
       ..color = Colors.amber.shade400.withOpacity(0.5)
@@ -116,17 +102,9 @@ class ChessGridPainter extends CustomPainter {
       ..strokeWidth = 2.5
       ..style = PaintingStyle.stroke;
 
-    final fromCenter = Offset(
-      px + fromCol * cw,
-      py + fromRow * ch,
-    );
     canvas.drawCircle(fromCenter, radius, highlightPaint);
     canvas.drawCircle(fromCenter, radius, borderPaint);
 
-    final toCenter = Offset(
-      px + toCol * cw,
-      py + toRow * ch,
-    );
     canvas.drawCircle(toCenter, radius, highlightPaint);
     canvas.drawCircle(toCenter, radius, borderPaint);
   }
