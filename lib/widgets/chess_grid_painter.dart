@@ -4,8 +4,9 @@ import '../chess_board.dart';
 
 class ChessGridPainter extends CustomPainter {
   final ChessBoard board;
+  final bool flip; // 是否 180° 翻转视角（玩家执黑时，仅影响 lastMove 高亮位置；网格本身对称无需翻转）
 
-  ChessGridPainter({required this.board});
+  ChessGridPainter({required this.board, this.flip = false});
 
   static Map<String, double> getBoardMetrics(Size size) {
     double paddingX = size.width / 10;
@@ -100,6 +101,12 @@ class ChessGridPainter extends CustomPainter {
 
     final radius = cw * 0.44;
 
+    // 翻转视角：lastMove 存的是棋盘真实坐标，需映射到显示坐标（与棋子/命中同一 9-r / 8-c 变换）
+    final fromRow = flip ? 9 - board.lastMove!.from.x : board.lastMove!.from.x;
+    final fromCol = flip ? 8 - board.lastMove!.from.y : board.lastMove!.from.y;
+    final toRow = flip ? 9 - board.lastMove!.to.x : board.lastMove!.to.x;
+    final toCol = flip ? 8 - board.lastMove!.to.y : board.lastMove!.to.y;
+
     final highlightPaint = Paint()
       ..color = Colors.amber.shade400.withOpacity(0.5)
       ..style = PaintingStyle.fill;
@@ -110,15 +117,15 @@ class ChessGridPainter extends CustomPainter {
       ..style = PaintingStyle.stroke;
 
     final fromCenter = Offset(
-      px + board.lastMove!.from.y * cw,
-      py + board.lastMove!.from.x * ch,
+      px + fromCol * cw,
+      py + fromRow * ch,
     );
     canvas.drawCircle(fromCenter, radius, highlightPaint);
     canvas.drawCircle(fromCenter, radius, borderPaint);
 
     final toCenter = Offset(
-      px + board.lastMove!.to.y * cw,
-      py + board.lastMove!.to.x * ch,
+      px + toCol * cw,
+      py + toRow * ch,
     );
     canvas.drawCircle(toCenter, radius, highlightPaint);
     canvas.drawCircle(toCenter, radius, borderPaint);

@@ -11,12 +11,14 @@ class ChessBoardWidget extends StatelessWidget {
   final ChessBoard board;
   final Point<int>? selectedPoint;
   final List<Point<int>> legalMoves;
+  final bool flip; // 是否 180° 翻转视角（玩家执黑时让自己的子始终在下方）
 
   const ChessBoardWidget({
     super.key,
     required this.board,
     required this.selectedPoint,
     required this.legalMoves,
+    this.flip = false,
   });
 
   @override
@@ -38,7 +40,7 @@ class ChessBoardWidget extends StatelessWidget {
             children: [
               CustomPaint(
                 size: size,
-                painter: ChessGridPainter(board: board),
+                painter: ChessGridPainter(board: board, flip: flip),
               ),
               ..._buildLegalMoveIndicators(px, py, cw, ch),
               ..._buildPieces(px, py, cw, ch, pieceRadius),
@@ -64,8 +66,10 @@ class ChessBoardWidget extends StatelessWidget {
         final piece = board.pieces[r][c];
         if (piece == null) continue;
 
-        final left = px + c * cw - radius;
-        final top = py + r * ch - radius;
+        final dispRow = flip ? 9 - r : r; // 显示坐标（真实行列经 180° 反演）
+        final dispCol = flip ? 8 - c : c;
+        final left = px + dispCol * cw - radius;
+        final top = py + dispRow * ch - radius;
         final isSelected = selectedPoint?.x == r && selectedPoint?.y == c;
 
         pieceWidgets.add(
@@ -97,8 +101,10 @@ class ChessBoardWidget extends StatelessWidget {
     final List<Widget> indicators = [];
     for (final point in legalMoves) {
       final targetPiece = board.pieces[point.x][point.y];
-      final centerX = px + point.y * cw;
-      final centerY = py + point.x * ch;
+      final dispRow = flip ? 9 - point.x : point.x; // 显示坐标反演
+      final dispCol = flip ? 8 - point.y : point.y;
+      final centerX = px + dispCol * cw;
+      final centerY = py + dispRow * ch;
 
       if (targetPiece == null) {
         final dotSize = cw * 0.15;

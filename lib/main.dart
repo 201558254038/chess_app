@@ -327,6 +327,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
           ? ChessColor.black
           : ChessColor.red;
 
+  /// 是否 180° 翻转棋盘视角：仅人机对战且玩家执黑时翻转，让自己的子始终在下方
+  bool get _flipped =>
+      !widget.isPvP && widget.humanColor == ChessColor.black;
+
   @override
   void initState() {
     super.initState();
@@ -517,6 +521,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
     // 超出棋盘范围或距离过远，返回 null
     if (col < 0 || col > 8 || row < 0 || row > 9 || distance > maxTouchRadius) {
       return null;
+    }
+    // 翻转视角：把显示坐标反演回棋盘真实坐标（与渲染层同一 9-r / 8-c 变换）
+    if (_flipped) {
+      row = 9 - row;
+      col = 8 - col;
     }
     return Point<int>(row, col);
   }
@@ -908,6 +917,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
                           board: _board,
                           selectedPoint: _selectedPoint,
                           legalMoves: legalMoves,
+                          flip: _flipped,
                         ),
                       );
                     },
