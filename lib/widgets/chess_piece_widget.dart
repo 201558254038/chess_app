@@ -20,6 +20,9 @@ class ChessPieceWidget extends StatefulWidget {
   final double radius;
   final GameMode mode;
 
+  // 外部腾空强度 0..1：走子飞行时由 _ArcMover 按抛物线系数逐帧驱动，稳态为 0
+  final double airborne;
+
   const ChessPieceWidget({
     super.key,
     required this.piece,
@@ -27,6 +30,7 @@ class ChessPieceWidget extends StatefulWidget {
     required this.isSelected,
     required this.radius,
     required this.mode,
+    this.airborne = 0,
   });
 
   @override
@@ -57,7 +61,8 @@ class _ChessPieceWidgetState extends State<ChessPieceWidget>
     );
     _lift = CurvedAnimation(
       parent: _liftController,
-      curve: Curves.easeOutCubic,
+      // easeOutBack 末段过冲：拿起瞬间"啵"地弹出一点，比纯减速更有生机
+      curve: Curves.easeOutBack,
       reverseCurve: Curves.easeInCubic,
     );
     _flipController = AnimationController(
@@ -99,7 +104,11 @@ class _ChessPieceWidgetState extends State<ChessPieceWidget>
     return AnimatedBuilder(
       animation: Listenable.merge([_lift, _flipController]),
       builder: (context, _) {
-        final lift = _lift.value;
+        // 选中浮起与飞行腾空取较强的一路；落地按压阶段 airborne 为负
+        // （此时选中浮起必已归零），直接取负值以呈现"咚"的下顿感
+        final lift = widget.airborne < 0 && _lift.value == 0
+            ? widget.airborne
+            : math.max(_lift.value, widget.airborne);
         // 翻牌进度：前半段显示暗格背面，过半瞬间换面（≥0.5 视为正面），
         // 稳态下 flipT 恒等于 revealed 的 0/1，明棋模式不受任何影响
         final flipT = _flipController.value;
