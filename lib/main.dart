@@ -115,43 +115,76 @@ class GameModePage extends StatelessWidget {
 
   /// 弹出暗棋模式人机对战的 AI 难度选择对话框
   void _showDarkAIDifficultyDialog(BuildContext context) {
+    ChessColor humanColor = ChessColor.red; // 默认执红先手
     showDialog(
       context: context,
       builder: (context) =>
-          AlertDialog(
-            title: const Text('暗棋 AI 难度', textAlign: TextAlign.center),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: const Icon(
-                      Icons.sentiment_satisfied, color: Colors.green),
-                  title: const Text('简单难度'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    _startDarkAIGame(context, AIDifficulty.easy);
-                  },
+          StatefulBuilder(
+            builder: (context, setDialogState) =>
+                AlertDialog(
+                  title: const Text(
+                      '暗棋 AI 难度', textAlign: TextAlign.center),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // 执子选择：先手执红 / 后手执黑（红方恒先行，选后手即 AI 执红开局）
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ChoiceChip(
+                              label: const Text('执红 · 先手'),
+                              selected: humanColor == ChessColor.red,
+                              onSelected: (_) =>
+                                  setDialogState(() =>
+                                  humanColor = ChessColor.red),
+                            ),
+                            const SizedBox(width: 12),
+                            ChoiceChip(
+                              label: const Text('执黑 · 后手'),
+                              selected: humanColor == ChessColor.black,
+                              onSelected: (_) =>
+                                  setDialogState(() =>
+                                  humanColor = ChessColor.black),
+                            ),
+                          ],
+                        ),
+                      ),
+                      ListTile(
+                        leading: const Icon(
+                            Icons.sentiment_satisfied, color: Colors.green),
+                        title: const Text('简单难度'),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _startDarkAIGame(
+                              context, AIDifficulty.easy, humanColor);
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(
+                            Icons.sentiment_neutral, color: Colors.orange),
+                        title: const Text('中等难度'),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _startDarkAIGame(
+                              context, AIDifficulty.medium, humanColor);
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(
+                            Icons.sentiment_very_dissatisfied,
+                            color: Colors.red),
+                        title: const Text('困难难度'),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _startDarkAIGame(
+                              context, AIDifficulty.hard, humanColor);
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-                ListTile(
-                  leading: const Icon(
-                      Icons.sentiment_neutral, color: Colors.orange),
-                  title: const Text('中等难度'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    _startDarkAIGame(context, AIDifficulty.medium);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(
-                      Icons.sentiment_very_dissatisfied, color: Colors.red),
-                  title: const Text('困难难度'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    _startDarkAIGame(context, AIDifficulty.hard);
-                  },
-                ),
-              ],
-            ),
           ),
     );
   }
@@ -181,8 +214,9 @@ class GameModePage extends StatelessWidget {
     );
   }
 
-  /// 启动暗棋模式人机对战（玩家执红，AI 执黑）
-  void _startDarkAIGame(BuildContext context, AIDifficulty difficulty) {
+  /// 启动暗棋模式人机对战（玩家执子颜色由 humanColor 决定，AI 执另一色）
+  void _startDarkAIGame(BuildContext context, AIDifficulty difficulty,
+      ChessColor humanColor) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) =>
@@ -190,6 +224,7 @@ class GameModePage extends StatelessWidget {
               isPvP: false,
               gameMode: GameMode.dark,
               difficulty: difficulty,
+              humanColor: humanColor,
             ),
       ),
     );
