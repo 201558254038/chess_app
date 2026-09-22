@@ -42,43 +42,73 @@ class GameModePage extends StatelessWidget {
 
   /// 弹出普通模式人机对战的 AI 难度选择对话框
   void _showDifficultyDialog(BuildContext context) {
+    ChessColor humanColor = ChessColor.red; // 默认执红先手
     showDialog(
       context: context,
       builder: (context) =>
-          AlertDialog(
-            title: const Text('选择 AI 难度', textAlign: TextAlign.center),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: const Icon(
-                      Icons.sentiment_satisfied, color: Colors.green),
-                  title: const Text('简单难度'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    _startGame(context, AIDifficulty.easy);
-                  },
+          StatefulBuilder(
+            builder: (context, setDialogState) =>
+                AlertDialog(
+                  title: const Text(
+                      '选择 AI 难度', textAlign: TextAlign.center),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // 执子选择：先手执红 / 后手执黑（红方恒先行，选后手即 AI 执红开局）
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ChoiceChip(
+                              label: const Text('执红 · 先手'),
+                              selected: humanColor == ChessColor.red,
+                              onSelected: (_) =>
+                                  setDialogState(() =>
+                                  humanColor = ChessColor.red),
+                            ),
+                            const SizedBox(width: 12),
+                            ChoiceChip(
+                              label: const Text('执黑 · 后手'),
+                              selected: humanColor == ChessColor.black,
+                              onSelected: (_) =>
+                                  setDialogState(() =>
+                                  humanColor = ChessColor.black),
+                            ),
+                          ],
+                        ),
+                      ),
+                      ListTile(
+                        leading: const Icon(
+                            Icons.sentiment_satisfied, color: Colors.green),
+                        title: const Text('简单难度'),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _startGame(context, AIDifficulty.easy, humanColor);
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(
+                            Icons.sentiment_neutral, color: Colors.orange),
+                        title: const Text('中等难度'),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _startGame(context, AIDifficulty.medium, humanColor);
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(
+                            Icons.sentiment_very_dissatisfied,
+                            color: Colors.red),
+                        title: const Text('困难难度'),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _startGame(context, AIDifficulty.hard, humanColor);
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-                ListTile(
-                  leading: const Icon(
-                      Icons.sentiment_neutral, color: Colors.orange),
-                  title: const Text('中等难度'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    _startGame(context, AIDifficulty.medium);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(
-                      Icons.sentiment_very_dissatisfied, color: Colors.red),
-                  title: const Text('困难难度'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    _startGame(context, AIDifficulty.hard);
-                  },
-                ),
-              ],
-            ),
           ),
     );
   }
@@ -126,14 +156,16 @@ class GameModePage extends StatelessWidget {
     );
   }
 
-  /// 启动普通模式人机对战（玩家执红，AI 执黑）
-  void _startGame(BuildContext context, AIDifficulty difficulty) {
+  /// 启动普通模式人机对战（玩家执子颜色由 humanColor 决定，AI 执另一色）
+  void _startGame(BuildContext context, AIDifficulty difficulty,
+      ChessColor humanColor) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) =>
             ChessGamePage(
               isPvP: false,
               difficulty: difficulty,
+              humanColor: humanColor,
             ),
       ),
     );
@@ -264,12 +296,14 @@ class ChessGamePage extends StatefulWidget {
   final bool isPvP; // 是否为人人对战模式（false 为人机对战）
   final AIDifficulty difficulty; // 人机对战的 AI 难度
   final GameMode gameMode; // 游戏模式：普通 / 暗棋
+  final ChessColor humanColor; // 人机对战玩家执子颜色（红=先手，黑=后手）
 
   const ChessGamePage({
     super.key,
     required this.isPvP,
     this.difficulty = AIDifficulty.medium,
     this.gameMode = GameMode.normal,
+    this.humanColor = ChessColor.red,
   });
 
   @override
@@ -285,11 +319,28 @@ class _ChessGamePageState extends State<ChessGamePage> {
   bool _isAiThinking = false; // AI 是否正在后台搜索（防止重复触发）
   int _aiGeneration = 0; // AI 搜索代数：棋盘变动（悔棋/重开）时递增，用于作废过期的搜索结果
 
+  /// 玩家执子颜色与 AI 执子颜色：AI 恒为玩家对侧，红方始终先行
+  ChessColor get _humanColor => widget.humanColor;
+
+  ChessColor get _aiColor =>
+      widget.humanColor == ChessColor.red
+          ? ChessColor.black
+          : ChessColor.red;
+
   @override
   void initState() {
     super.initState();
     _board = ChessBoard(mode: widget.gameMode);
     SoundService.init();
+    _maybeTriggerAiOpening();
+  }
+
+  /// 人机对战且玩家执黑（AI 执红先手）时，自动触发 AI 走开局第一步；
+  /// 红方恒先行，故仅在 AI 执红时补这一手，玩家执红时由玩家先走
+  void _maybeTriggerAiOpening() {
+    if (!widget.isPvP && _aiColor == ChessColor.red) {
+      Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
+    }
   }
 
   @override
@@ -370,10 +421,16 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// [winner] 获胜方颜色，[reason] 胜利原因说明
   void _showWinnerDialog(ChessColor winner, {required String reason}) {
     _isGameOver = true;
-    // 根据模式显示不同的胜利文案（人机模式标注 AI）
-    String winnerText = widget.isPvP
-        ? (winner == ChessColor.red ? "红方胜利！" : "黑方胜利！")
-        : (winner == ChessColor.red ? "红方胜利！" : "黑方（AI）胜利！");
+    // 根据模式显示不同的胜利文案（人机模式按 AI 侧标注 AI/你）
+    String winnerText;
+    if (widget.isPvP) {
+      winnerText = winner == ChessColor.red ? "红方胜利！" : "黑方胜利！";
+    } else {
+      final winnerName = winner == ChessColor.red ? "红方" : "黑方";
+      winnerText = winner == _aiColor
+          ? "$winnerName（AI）胜利！"
+          : "$winnerName（你）胜利！";
+    }
 
     showDialog(
       context: context,
@@ -414,6 +471,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _currentTurn = ChessColor.red;
       _isGameOver = false;
     });
+    _maybeTriggerAiOpening(); // 玩家执黑时，重开后仍由 AI（红）先行
   }
 
   /// 走子后播放对应的音效
@@ -466,7 +524,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 暗棋模式：统一单击处理
   /// 交互逻辑：未选中时选中己方棋子；已选中时若点击合法目标则走子，否则切换选中或取消
   void _handleDarkTap(TapDownDetails details, BuildContext context) {
-    if (_isGameOver || (!widget.isPvP && _currentTurn == ChessColor.black))
+    if (_isGameOver || (!widget.isPvP && _currentTurn == _aiColor))
       return;
 
     final renderBox = context.findRenderObject() as RenderBox;
@@ -526,7 +584,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _selectedPoint = null;
     });
 
-    if (!_isGameOver && !widget.isPvP && _currentTurn == ChessColor.black) {
+    if (!_isGameOver && !widget.isPvP && _currentTurn == _aiColor) {
       Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
     }
   }
@@ -535,7 +593,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 流程：未选中 → 选中己方棋子；已选中 → 点击同位置取消 / 点击己方其他棋子切换 / 点击合法目标走子
   void _handleTap(TapDownDetails details, BuildContext context) {
     // 游戏结束或人机模式下轮到 AI 时，忽略玩家点击
-    if (_isGameOver || (!widget.isPvP && _currentTurn == ChessColor.black))
+    if (_isGameOver || (!widget.isPvP && _currentTurn == _aiColor))
       return;
 
     final RenderBox renderBox = context.findRenderObject() as RenderBox;
@@ -608,7 +666,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
             _afterMove();
 
             if (!_isGameOver) {
-              if (!widget.isPvP && _currentTurn == ChessColor.black) {
+              if (!widget.isPvP && _currentTurn == _aiColor) {
                 Future.delayed(const Duration(milliseconds: 300), () {
                   _makeAIMove();
                 });
@@ -625,7 +683,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 通过代数校验丢弃悔棋/重开期间产生的过期结果，防止走棋错乱
   void _makeAIMove() async {
     if (_isGameOver || widget.isPvP) return;
-    if (_currentTurn != ChessColor.black) return;
+    if (_currentTurn != _aiColor) return;
     if (_isAiThinking) return; // 避免重复触发并行搜索
 
     _isAiThinking = true;
@@ -633,9 +691,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
     Move? aiMove;
     try {
-      // 让 AI 以黑方身份在后台 Isolate 中计算最佳走法
+      // 让 AI 以其执子颜色在后台 Isolate 中计算最佳走法
       aiMove = await thinkAiMove(
-          _board, ChessColor.black, difficulty: widget.difficulty);
+          _board, _aiColor, difficulty: widget.difficulty);
     } finally {
       _isAiThinking = false;
     }
@@ -645,7 +703,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     // 等待期间棋盘发生了变化（悔棋/重开），丢弃本次结果
     if (generation != _aiGeneration) {
       // 若仍轮到 AI，按最新棋盘重新搜索
-      if (!_isGameOver && !widget.isPvP && _currentTurn == ChessColor.black) {
+      if (!_isGameOver && !widget.isPvP && _currentTurn == _aiColor) {
         _makeAIMove();
       }
       return;
@@ -658,7 +716,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     if (move != null) {
       setState(() {
         _board.makeMove(move.from.x, move.from.y, move.to.x, move.to.y);
-        _currentTurn = ChessColor.red;
+        _currentTurn = _humanColor;
 
         _checkGameOver();
         _afterMove();
@@ -698,13 +756,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
           _board.undoMove(); // 撤销 AI 的走法
           _board.undoMove(); // 撤销玩家的走法
           _selectedPoint = null;
-          _currentTurn = ChessColor.red; // 重新轮到玩家（红方）
-        } else
-        if (_board.history.length == 1 && _currentTurn == ChessColor.black) {
+          _currentTurn = _humanColor; // 重新轮到玩家
+        } else if (_board.history.length == 1 && _currentTurn == _aiColor) {
           // 如果玩家刚走完，AI还没走出来（或正在思考中），撤销玩家 1 步
           _board.undoMove();
           _selectedPoint = null;
-          _currentTurn = ChessColor.red;
+          _currentTurn = _humanColor;
         }
       }
     });
