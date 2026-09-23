@@ -8,9 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets('首页渲染四种模式入口按钮', (WidgetTester tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: GameModePage()),
-    );
+    await tester.pumpWidget(const MaterialApp(home: GameModePage()));
 
     // 四个模式入口都应存在
     expect(find.text('人人对战'), findsOneWidget);

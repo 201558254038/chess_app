@@ -5,9 +5,14 @@
 import 'package:flutter/material.dart';
 
 import 'pages/home_page.dart';
+import 'services/opening_book_service.dart';
 
 /// 应用入口函数，启动 Flutter 应用
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  // 开局库异步加载（不阻塞首帧）：AI 首着最早也在数百毫秒之后，
+  // 万一未就绪仅退化为一次普通搜索，无正确性影响
+  OpeningBookService.load();
   runApp(const XiangqiApp());
 }
 

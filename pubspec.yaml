@@ -60,6 +60,7 @@ flutter:
 
   assets:
     - assets/audio/
+    - assets/book/ # 开局库 JSON（tool/gen_book.dart 生成，App 运行期零联网）
 
   # To add assets to your application, add an assets section, like this:
   # assets:

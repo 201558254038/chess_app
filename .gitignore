@@ -46,3 +46,8 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# 开局库爬取的云库响应磁盘缓存（可再生成，不入库）
+tool/.book_cache/
+tool/gen_book.log
+tool/pgns/

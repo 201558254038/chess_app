@@ -15,6 +15,7 @@ import '../core/chess_ai.dart';
 import '../core/chess_board.dart';
 import '../core/chess_model.dart';
 import 'ai_log.dart';
+import 'opening_book_service.dart';
 
 /// 传给后台 Isolate 的搜索请求（全部为可安全拷贝的简单类型）
 class AiSearchRequest {
@@ -93,6 +94,26 @@ Future<Move?> thinkAiMove(
   ChessColor aiColor, {
   AIDifficulty difficulty = AIDifficulty.medium,
 }) async {
+  // 开局库：命中直接返回，免起 Isolate 秒出（像人 + 省时间预算给中局）。
+  // 简单档故意不开库（给玩家留胜率），暗棋局面不可透出所以跳过；
+  // 中等档只吃前 4 个整步（8 半步）的库，困难档全库开放——
+  // 实际开局回合上限由库自身遍历深度控制，超深度自然 miss 转搜索
+  if (difficulty != AIDifficulty.easy && !board.isDarkMode) {
+    final book = OpeningBookService.book;
+    final maxPlies = difficulty == AIDifficulty.medium ? 8 : 999;
+    if (book != null && board.plyCount <= maxPlies) {
+      final bookMove = book.pickMove(board, aiColor, Random());
+      if (bookMove != null) {
+        String sq(int r, int c) => '${String.fromCharCode(97 + c)}${9 - r}';
+        AiLog.instance.appendAll([
+          '[AI] 开局库着法 ${sq(bookMove.from.x, bookMove.from.y)}'
+              '→${sq(bookMove.to.x, bookMove.to.y)}'
+              '（第 ${board.plyCount ~/ 2 + 1} 回合，库 ${book.positionCount} 局面）',
+        ]);
+        return bookMove;
+      }
+    }
+  }
   final (maxDepth, timeLimitMs) = aiParamsForDifficulty(difficulty);
   final req = AiSearchRequest(
     mode: board.mode,
