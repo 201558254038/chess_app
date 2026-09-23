@@ -33,6 +33,9 @@ final Map<int, Map<String, int>> _stats = {};
 final Map<int, String> _fenOf = {};
 final List<String> _collisionSamples = [];
 
+/// 库键 → 首次出现的半步深度（产谱后按层报告覆盖分布）
+final Map<int, int> _firstPly = {};
+
 Future<void> main(List<String> args) async {
   final argResults = _parseArgs(args);
   _maxPlies = argResults['moves']! * 2; // 整步 → 半步
@@ -55,9 +58,15 @@ Future<void> main(List<String> args) async {
   }
 
   final entries = <BookEntryData>[];
+  // 按首次出现深度的 候选/入书 分布（回答"书在多深的层还活着"）
+  final passByPly = List<int>.filled(_maxPlies + 1, 0);
+  final candByPly = List<int>.filled(_maxPlies + 1, 0);
   for (final e in _stats.entries) {
+    final ply = _firstPly[e.key] ?? 0;
+    candByPly[ply]++;
     final total = e.value.values.fold<int>(0, (a, b) => a + b);
     if (total < _minGames) continue; // 样本太少：民间随手着噪声，不入书
+    passByPly[ply]++;
     final sorted = e.value.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     entries.add(
@@ -92,6 +101,11 @@ Future<void> main(List<String> args) async {
   );
   for (final s in _collisionSamples) {
     print('!! 碰撞样本: $s');
+  }
+  print('按整步深度的入书局面分布（候选→入书）：');
+  for (int p = 0; p <= _maxPlies; p++) {
+    if (candByPly[p] == 0) continue;
+    print('  第 ${(p ~/ 2) + 1} 整步（半步$p）: ${candByPly[p]} → ${passByPly[p]}');
   }
   print('输出 → $outPath');
 }
@@ -163,6 +177,7 @@ void _replay(String? fen, List<String> moveTexts) {
     if (i < _maxPlies) {
       // 键与碰撞探测统一用运行时 bookKeyFor（盘面哈希+行方权），单一事实源
       final bk = OpeningBook.bookKeyFor(board);
+      _firstPly.putIfAbsent(bk, () => i);
       final key = '${mv.from.x}${mv.from.y}${mv.to.x}${mv.to.y}';
       (_stats[bk] ??= {}).update(key, (v) => v + 1, ifAbsent: () => 1);
       // 48 位哈希碰撞探测：同键不同盘面即为碰撞（实战量级概率≈0，宁信其有）
