@@ -390,7 +390,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
-  /// 悔棋：人人模式撤销 1 步；人机模式撤销 2 步（AI + 玩家各 1 步），恢复轮到玩家
+  /// 悔棋：人人模式撤销 1 步；人机模式 AI 已应棋时撤销 2 步（AI + 玩家各 1 步），
+  /// AI 尚未落子（思考中）时仅撤销玩家 1 步，均恢复轮到玩家
   void _undo() {
     if (_isGameOver) return;
 
@@ -405,19 +406,19 @@ class _ChessGamePageState extends State<ChessGamePage> {
               ? ChessColor.black
               : ChessColor.red;
         }
-      } else {
-        // 人机模式：必须撤销 2 步（AI 1步 + 玩家 1步）
-        if (_board.history.length >= 2) {
-          _board.undoMove(); // 撤销 AI 的走法
+      } else if (_currentTurn == _aiColor) {
+        // 人机模式：玩家刚走完、AI 还没落子（含思考中），最后一步是玩家的，只撤销 1 步
+        if (_board.history.isNotEmpty) {
           _board.undoMove(); // 撤销玩家的走法
           _selectedPoint = null;
           _currentTurn = _humanColor; // 重新轮到玩家
-        } else if (_board.history.length == 1 && _currentTurn == _aiColor) {
-          // 如果玩家刚走完，AI还没走出来（或正在思考中），撤销玩家 1 步
-          _board.undoMove();
-          _selectedPoint = null;
-          _currentTurn = _humanColor;
         }
+      } else if (_board.history.length >= 2) {
+        // 人机模式：AI 已应过一步，撤销 2 步（AI 1步 + 玩家 1步）
+        _board.undoMove(); // 撤销 AI 的走法
+        _board.undoMove(); // 撤销玩家的走法
+        _selectedPoint = null;
+        _currentTurn = _humanColor; // 重新轮到玩家
       }
     });
   }
