@@ -4,8 +4,6 @@
 
 import 'dart:math';
 
-import 'package:flutter/foundation.dart';
-
 import 'chess_board.dart';
 import 'chess_model.dart';
 
@@ -399,10 +397,13 @@ class ChessAI {
 
   static List<String>? _logSink; // 搜索日志收集列表（后台搜索传入，随结果带回主线程显示）
 
-  /// 输出一条搜索日志：写入收集列表（若有）并照常打到控制台
+  /// 输出一条搜索日志：写入收集列表（若有）并照常打到控制台。
+  /// 用 print 而非 Flutter 的 debugPrint——保持 core 层纯 Dart，
+  /// 使 tool/ 造谱·对弈脚本可脱离 Flutter 运行时直接 dart run
   static void _log(String msg) {
     _logSink?.add(msg);
-    debugPrint(msg);
+    // ignore: avoid_print  引擎日志本就面向控制台
+    print(msg);
   }
 
   /// 限时迭代加深入口（在后台 Isolate 中调用）
@@ -668,19 +669,15 @@ class ChessAI {
     final alphaAfterTT = alpha;
     final betaAfterTT = beta;
 
-    // 检查当前方是否被将军，以及是否还有合法走法
-    bool inCheck = board.isKingInCheck(currentTurn);
+    // 获取当前方合法走法（终点判负无需单独查将军：绝杀/困毙同判负分）
     List<Move> moves = _getAllSafeMoves(board, currentTurn);
 
-    // 没有合法走法
+    // 没有合法走法：中国象棋规则中无论是否被将，绝杀与困毙均判行棋方负
+    // （与规则层 isCheckmated 语义一致）——此前困毙按国际象棋记和（return 0）
+    // 会让引擎宁愿拆掉己方的困毙网继续多子，也不走"保持困毙的等着"（K1 实锤）。
+    // 扣除 depth 保证 AI 优先选择多坚持几步的走法，避免剪枝无限循环
     if (moves.isEmpty) {
-      if (inCheck) {
-        // 被绝杀：最大化方得负分（输），最小化方得正分（赢）
-        // 扣除 depth 保证 AI 优先选择多坚持几步的走法，避免剪枝无限循环
-        return isMaximizing ? (-mateScore - depth) : (mateScore + depth);
-      } else {
-        return 0; // 困毙和棋
-      }
+      return isMaximizing ? (-mateScore - depth) : (mateScore + depth);
     }
 
     // 搜索深度耗尽，进入静态搜索

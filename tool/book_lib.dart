@@ -160,6 +160,40 @@ Move parseIccsMove(String text) {
 /// 占比线性映射：一手独占（100%）=15，对半=8，冷门着自然沉到 1
 int pgnWeightForRatio(double ratio) => (ratio * 15).round().clamp(1, 15);
 
+/// 题面解析器：10 行 × 9 列 ASCII 盘图（首行 = 黑方底线 row 0）构建战术题棋盘。
+/// 字母表与 [_typeLetter] 同源：k帅 a士 b相 n马 r车 c炮 p兵，大写红方、小写黑方，
+/// '.' 空位。[ply] 为本局全局手数（默认 40 = 中残局）：题盘若从 0 起算会被
+/// 引擎的开局抖动/出子激励等手数门控逻辑污染，测试须避开（已实测踩坑）。
+/// 行方 = ply 偶红先/奇黑先（经 plyOffset 表达），history/lastMove 清空，
+/// 得到的棋盘可直接喂 getBestMoveTimed 做确定性搜索
+ChessBoard boardFromAscii(List<String> rows, {
+  int ply = 40,
+}) {
+  if (rows.length != 10) {
+    throw FormatException('题面须 10 行，实为 ${rows.length}');
+  }
+  final board = ChessBoard();
+  for (int r = 0; r < 10; r++) {
+    final line = rows[r];
+    if (line.length != 9) throw FormatException('题面第 $r 行须 9 列');
+    for (int c = 0; c < 9; c++) {
+      board.pieces[r][c] = null;
+      final ch = line[c];
+      if (ch == '.') continue;
+      final idx = _typeLetter.indexOf(ch.toLowerCase());
+      if (idx < 0) throw FormatException('题面第 $r 行非法字符 "$ch"');
+      board.pieces[r][c] = ChessPiece(
+        type: ChessType.values[idx],
+        color: ch == ch.toUpperCase() ? ChessColor.red : ChessColor.black,
+      );
+    }
+  }
+  board.history.clear();
+  board.lastMove = null;
+  board.plyOffset = ply;
+  return board;
+}
+
 /// 一条局面库条目：键（48 位哈希字符串）+ 候选着法
 class BookEntryData {
   final String key;
