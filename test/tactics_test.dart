@@ -115,6 +115,33 @@ void main() {
         reason: 'AI 未走出唯一杀 (${best.from}->${best.to})',
       );
     });
+    // 黑将(0,4)贴底、士(1,5)远水；黑兵(0,3)堵住己将逃路兼当红车射界塞子；
+    // 红马(2,2)守 (0,3)/(1,4) 两点——车(7,3)沿列吃兵 (0,3) 照将即闷杀
+    // （将逃 (0,5) 被车扫、(1,4) 被马封、吃车被马保）。P1-b 破士攻杀的基线题。
+    test('S1 砍底兵闷杀（唯一杀）', () {
+      final board = boardFromAscii([
+        '...pk....',
+        '.....a...',
+        '..N......',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '...R.....',
+        '.....K...',
+        '.........',
+      ], ply: 40);
+      final mates = _mateMoves(board, ChessColor.red);
+      expect(mates, hasLength(1), reason: '此题设计为唯一杀着，实际 $mates');
+      expect(mates.first.from, Point<int>(7, 3));
+      expect(mates.first.to, Point<int>(0, 3));
+      final best = _best(board, ChessColor.red);
+      expect(
+        _sameMove(best, mates.first),
+        isTrue,
+        reason: 'AI 未走出唯一杀 (${best.from}->${best.to})',
+      );
+    });
   });
 
   group('得子题：引擎必须拣到便宜的', () {
@@ -198,6 +225,36 @@ void main() {
       expect(best.from, Point<int>(4, 3));
       expect(best.to, Point<int>(3, 3), reason: '无架炮不构成反吃，吃无根马都不走=得子失灵');
     });
+
+    // 红车(5,6)正被过河黑兵(5,7)横捉且无保——"兵吃车"不入静态搜索
+    // 清算链（吃兵被 _getOnlyCaptureMoves 排除），损失只能靠主搜索前瞻；
+    // P1-d 大子悬兵化的基线题：至少 depth 2 就该识破，着法躲车或反吃兵均可。
+    test('H1 车道兵捉：红车不许原地挨捉', () {
+      final board = boardFromAscii([
+        '....k....',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.....Rp..',
+        '.........',
+        '.........',
+        '...K.....',
+        '.........',
+      ], ply: 40);
+      final best = _best(board, ChessColor.red, depth: 4);
+      expect(
+        best.from != Point<int>(5, 6) || best.to == Point<int>(5, 7),
+        isTrue,
+        reason: '车停在被兵捉的格上且不反吃兵 = 下白丢 900',
+      );
+      final best2 = _best(board, ChessColor.red, depth: 2);
+      expect(
+        best2.from != Point<int>(5, 6) || best2.to == Point<int>(5, 7),
+        isTrue,
+        reason: 'depth 2 已能看见兵吃车，还不躲 = 浅层得子嗅觉退化',
+      );
+    });
   });
 
   group('回归：已修复的引擎缺陷', () {
@@ -234,15 +291,20 @@ void main() {
         isNotEmpty,
         reason: '题面前提：保持困毙的等着应构成一步胜着集合',
       );
-      final best = _best(board, ChessColor.red, depth: 5);
-      board.makeMove(best.from.x, best.from.y, best.to.x, best.to.y);
-      expect(
-        board.isCheckmated(ChessColor.black),
-        isTrue,
-        reason:
-            '引擎走了 (${best.from}->${best.to}) 解放黑将——'
-            '困毙判负修复回归：又没把困毙当赢了',
-      );
+      // 多深度复核（P1-b/d 系数失控绊线：任何深度选了拆网着都说明
+      // 某静态项量级压过了 mateScore，本就该判负的困毙被"贪"掉了）
+      for (final d in [3, 4, 5]) {
+        final best = _best(board, ChessColor.red, depth: d);
+        board.makeMove(best.from.x, best.from.y, best.to.x, best.to.y);
+        expect(
+          board.isCheckmated(ChessColor.black),
+          isTrue,
+          reason:
+              'depth$d 引擎走了 (${best.from}->${best.to}) 解放黑将——'
+              '困毙判负修复回归：又没把困毙当赢了',
+        );
+        board.undoMove();
+      }
     });
   });
 }

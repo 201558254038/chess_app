@@ -6,6 +6,8 @@
 //
 // 用法（纯 Dart 直跑，core 层已无 Flutter 依赖）：
 //   dart run tool/selfplay.dart --games 20 --depth 4 --seed 7 [--tag vA]
+//   [--eval off|all|king|coord|hang] 双方统一评估预设（P1 开关同码 A/B）
+//   [--eval-red all --eval-black off] 头对头：一方新评估一方基线（须 --time 0）
 // 判负口径与规则层一致：将死/困毙皆负（isCheckmated），
 // 同一局面三现判和，半回合上限按剩余子力价值判（象棋实战无真正和棋，
 // 这里的和是工程截断，统计里单列）。
@@ -21,6 +23,44 @@ import 'package:chess_app/core/chess_ai.dart';
 import 'package:chess_app/core/chess_board.dart';
 import 'package:chess_app/core/chess_model.dart';
 
+/// 按预设名覆写 ChessAI 的 P1 评估开关（同码 A/B 的入口）。
+/// a=攻防计数图（地基），king=P1-b 王安全，coord=P1-c 协同，hang=P1-d 大子悬兵。
+/// off=四项全关（回退原始评估：挂兵走 _isAttackedBy 老路径，b/c/d 不生效）。
+void applyEval(String name) {
+  switch (name) {
+    case 'keep': // 不动，用编译期默认
+      return;
+    case 'off':
+      ChessAI.kEvalAttackMap = false;
+      ChessAI.kEvalKingSafety = false;
+      ChessAI.kEvalCoordination = false;
+      ChessAI.kEvalHangingMajor = false;
+    case 'all':
+      ChessAI.kEvalAttackMap = true;
+      ChessAI.kEvalKingSafety = true;
+      ChessAI.kEvalCoordination = true;
+      ChessAI.kEvalHangingMajor = true;
+    case 'king':
+      ChessAI.kEvalAttackMap = true;
+      ChessAI.kEvalKingSafety = true;
+      ChessAI.kEvalCoordination = false;
+      ChessAI.kEvalHangingMajor = false;
+    case 'coord':
+      ChessAI.kEvalAttackMap = true;
+      ChessAI.kEvalKingSafety = false;
+      ChessAI.kEvalCoordination = true;
+      ChessAI.kEvalHangingMajor = false;
+    case 'hang':
+      ChessAI.kEvalAttackMap = true;
+      ChessAI.kEvalKingSafety = false;
+      ChessAI.kEvalCoordination = false;
+      ChessAI.kEvalHangingMajor = true;
+    default:
+      stderr.writeln('未知 --eval 预设: $name（可用 off|all|king|coord|hang|keep）');
+      exit(2);
+  }
+}
+
 class _Opts {
   int games = 10;
   int depth = 4;
@@ -30,6 +70,14 @@ class _Opts {
   String tag = 'run';
   bool quiet = true; // 静音引擎逐层日志
   bool ok = true;
+
+  // 评估开关：global 为 --eval（双方同预设）；red/black 为头对头分色覆写，
+  // 若给出则优先于 global，并在每步落子前按当行方切换
+  String evalGlobal = 'keep';
+  String evalRed = 'keep';
+  String evalBlack = 'keep';
+
+  bool get asymmetricEval => evalRed != 'keep' || evalBlack != 'keep';
 
   _Opts.parse(List<String> args) {
     for (int i = 0; i + 1 < args.length; i += 2) {
@@ -47,11 +95,26 @@ class _Opts {
           seed = int.parse(v);
         case '--tag':
           tag = v;
+        case '--eval':
+          evalGlobal = v;
+        case '--eval-red':
+          evalRed = v;
+        case '--eval-black':
+          evalBlack = v;
         case '--verbose':
           quiet = false;
         default:
           stderr.writeln('未知/残缺参数: ${args[i]}');
           ok = false;
+      }
+    }
+    // 头对头模式：未显式指定的一侧落到 global（未给 global 则 off 基线），
+    // 否则会静默沿用编译默认值，A/B 语义不确定
+    if (asymmetricEval) {
+      if (evalRed == 'keep')
+        evalRed = evalGlobal == 'keep' ? 'off' : evalGlobal;
+      if (evalBlack == 'keep') {
+        evalBlack = evalGlobal == 'keep' ? 'off' : evalGlobal;
       }
     }
   }
@@ -63,10 +126,14 @@ void main(List<String> rawArgs) {
     stderr.writeln(
       '用法: dart run tool/selfplay.dart '
       '[--games N] [--depth D] [--time MS] [--max-plies P] [--seed S] '
-      '[--tag NAME] [--verbose]',
+      '[--tag NAME] [--verbose]\n'
+      '     --eval off|all|king|coord|hang     双方统一预设评估开关\n'
+      '     --eval-red P --eval-black P        头对头分色预设（A/B 用，'
+      '优先于 --eval）',
     );
     exit(2);
   }
+  if (!opts.asymmetricEval) applyEval(opts.evalGlobal);
   // 引擎 _log 走 print：Zone 里吞掉，只保留战绩输出（--verbose 关闭静音）
   final spec = opts.quiet
       ? ZoneSpecification(print: (self, parent, zone, line) {})
@@ -87,6 +154,15 @@ void _run(_Opts opts) {
     for (; ply < opts.maxPlies; ply++) {
       // 每着的 rng 由 (seed, 对局号, 手数) 决定：整局可精确复现
       final rng = Random(opts.seed * 1000003 + g * 1009 + ply); // 固定混合，无时依赖
+      if (opts.asymmetricEval) {
+        // 头对头：落子前按当行方切开关。静态开关在搜索 Isolate 启动瞬间
+        // 被捕获——timeLimitMs>0 时中途翻档会污染本着异步评估，故拒绝
+        if (opts.timeMs > 0) {
+          stderr.writeln('头对头 --eval-red/--eval-black 须配合 --time 0（确定性）');
+          exit(2);
+        }
+        applyEval(turn == ChessColor.red ? opts.evalRed : opts.evalBlack);
+      }
       watch.start();
       final move = ChessAI.getBestMoveTimed(
         board,
