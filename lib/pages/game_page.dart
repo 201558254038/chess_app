@@ -46,7 +46,9 @@ class ChessGamePage extends StatefulWidget {
 /// 象棋对战页面的状态类
 class _ChessGamePageState extends State<ChessGamePage> {
   late final ChessBoard _board; // 棋盘数据与规则对象
-  late final List<int> _initialPieceData; // 开局瞬间盘面快照（历史记录的回放起点）
+  late List<int> _initialPieceData; // 开局瞬间盘面快照（历史记录的回放起点）；
+  // 注意不可声明为 late final：initState/续局/重开三处都会重新赋值，
+  // final 二次写会抛 LateInitializationError（曾致“再来一局”点击无响应）
   Point<int>? _selectedPoint; // 当前选中的棋子坐标（null 表示未选中）
   ChessColor _currentTurn = ChessColor.red; // 当前轮到哪方走棋（红方先行）
   bool _isGameOver = false; // 游戏是否已结束
@@ -244,33 +246,45 @@ class _ChessGamePageState extends State<ChessGamePage> {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: Row(
+        // 标题只留短固定文案；旧版把长原因塞进 Spacer+Flexible 对半
+        // 挤压的标题行，窄屏折成 3 行甚至把按钮顶出屏幕
+        title: Stack(
+          alignment: Alignment.center,
           children: [
-            const Spacer(),
-            // 标题居中：左右等宽占位把文本钉在中央，右侧留给关闭叉叉
-            Flexible(
-              child: Text(
-                '游戏结束 ($reason)',
-                textAlign: TextAlign.center,
+            const Text('游戏结束'),
+            // 右上角×：仅关闭弹窗回棋盘（终局态保留，可悔棋复活）
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                icon: const Icon(Icons.close, size: 22),
+                tooltip: '关闭（回到棋盘，可悔棋复活）',
+                onPressed: () => Navigator.of(context).pop(),
               ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.close, size: 22),
-              tooltip: '关闭（回到棋盘，可悔棋复活）',
-              onPressed: () => Navigator.of(context).pop(),
             ),
           ],
         ),
-        content: Text(
-          winnerText,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-            color: winner == ChessColor.red
-                ? Colors.red.shade800
-                : Colors.black,
-          ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              winnerText,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: winner == ChessColor.red
+                    ? Colors.red.shade800
+                    : Colors.black,
+              ),
+            ),
+            const SizedBox(height: 6),
+            // 胜利原因降为副标题小字，长文案自然换行不挤窗
+            Text(
+              reason,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
+            ),
+          ],
         ),
         actionsAlignment: MainAxisAlignment.center,
         actions: [
@@ -285,6 +299,23 @@ class _ChessGamePageState extends State<ChessGamePage> {
       ),
     );
   }
+
+  /// 测试专用：向当前棋盘注入题盘并复位对局态，
+  /// 供结算弹窗等终局场景回归测试构造指定局面（生产代码不调用）
+  @visibleForTesting
+  void debugSetPuzzleBoard(void Function(ChessBoard board) surgery) {
+    surgery(_board);
+    setState(() {
+      _selectedPoint = null;
+      _hintMove = null;
+      _currentTurn = ChessColor.red;
+      _isGameOver = false;
+    });
+  }
+
+  /// 测试专用：暴露棋盘数据供断言（如重开后子数复位）
+  @visibleForTesting
+  ChessBoard get debugBoard => _board;
 
   /// 重置游戏到初始状态：重开棋盘、清空选中、红方先行、游戏未结束
   void _resetGame() {
@@ -651,10 +682,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                // 左侧：游戏模式
-                Expanded(
-                  flex: 3,
+              children: [/ 左侧：游戏模式（文案短，少占配额）
+                EExpanded(
+                  flex: 2,
                   child: Text(
                     modeTitle,
                     textAlign: TextAlign.center,
@@ -667,37 +697,44 @@ class _ChessGamePageState extends State<ChessGamePage> {
                 ),
                 // 分隔线
                 Container(width: 1, height: 20, color: Colors.brown.shade400),
-                // 右侧：当前回合
+                // 右侧：当前回合（长文案主区，多占配额；
+                // FittedBox 兜底窄屏等比缩小，避免“已结束 · 可悔棋复活”溢出）
                 Expanded(
-                  flex: 2,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      // AI 后台搜索期间显示转圈指示，避免长考时疑似卡死
-                      if (!widget.isPvP && _isAiThinking) ...[
-                        const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.brown,
+                  flex: 3,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        // AI 后台搜索期间显示转圈指示，避免长考时疑似卡死
+                        if (!widget.isPvP && _isAiThinking) ...[
+                          const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.brown,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Icon(Icons.circle, color: turnColor, size: 16),
+                        const SizedBox(width: 6),
+                        Text(
+                          // 关掉结算弹窗后棋盘处于终局态：明示可悔棋复活或重开，
+                          // 避免点击无响应疑似卡死
+                          _isGameOver
+                              ? '已结束 · 可悔棋复活'
+                              : '$turnTitle回合',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: turnColor,
                           ),
                         ),
-                        const SizedBox(width: 6),
                       ],
-                      Icon(Icons.circle, color: turnColor, size: 16),
-                      const SizedBox(width: 6),
-                      Text(
-                        // 关掉结算弹窗后棋盘处于终局态：明示可悔棋复活或重开，
-                        // 避免点击无响应疑似卡死
-                        _isGameOver ? '已结束 · 可悔棋复活' : '$turnTitle回合',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: turnColor,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ],
@@ -765,75 +802,89 @@ class _ChessGamePageState extends State<ChessGamePage> {
               ),
               child: Row(
                 children: [
-                  // 支招按钮：AI 推荐当前行方一手并高亮起终点，不代走；
-                  // 搜索中转圈代替图标；轮到 AI/终局/思考中禁用
-                  IconButton(
-                    icon: _isHintThinking
-                        ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: Colors.amber,
-                      ),
-                    )
-                        : const Icon(
-                      Icons.lightbulb,
-                      color: Colors.amber,
-                    ),
-                    tooltip: '支招（提示下一步）',
-                    onPressed:
-                    _isGameOver ||
-                        _isHintThinking ||
-                        (!widget.isPvP && _currentTurn == _aiColor)
-                        ? null
-                        : _showHint,
-                  ),
-                  // 评估条显隐开关：按需展开查看实时局面分（暗棋无此功能，不出按钮）
-                  if (!_board.isDarkMode)
-                    IconButton(
-                      icon: Icon(
-                        _showEvalBar ? Icons.visibility_off : Icons.visibility,
-                        color: _showEvalBar ? Colors.brown : null,
-                      ),
-                      tooltip: _showEvalBar ? '隐藏评估条' : '显示评估条',
-                      onPressed: () {
-                        setState(() => _showEvalBar = !_showEvalBar);
-                        // 顺手记住本次选择，下次进对局页即此状态（与设置页同一存储）
-                        AppSettings.instance.setEvalBarDefaultOpen(
-                            _showEvalBar);
-                      },
-                    ),
-                  // AI 日志开关：弹出搜索日志面板（仅 debug/profile 模式显示，正式版自动隐藏）
-                  if (!kReleaseMode)
-                    IconButton(
-                      icon: const Icon(Icons.receipt_long),
-                      tooltip: 'AI 日志',
-                      onPressed: () =>
-                          showModalBottomSheet(
-                            context: context,
-                            isScrollControlled: true,
-                            builder: (context) => const AiLogSheet(),
+                  // 工具图标组：窄屏下可横向滚动兜底，避免按钮总数超过屏宽时
+                  // RenderFlex 溢出（黄黑警告条）
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          // 支招按钮：AI 推荐当前行方一手并高亮起终点，不代走；
+                          // 搜索中转圈代替图标；轮到 AI/终局/思考中禁用
+                          IconButton(
+                            icon: _isHintThinking
+                                ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.amber,
+                              ),
+                            )
+                                : const Icon(
+                              Icons.lightbulb,
+                              color: Colors.amber,
+                            ),
+                            tooltip: '支招（提示下一步）',
+                            onPressed:
+                            _isGameOver ||
+                                _isHintThinking ||
+                                (!widget.isPvP && _currentTurn == _aiColor)
+                                ? null
+                                : _showHint,
                           ),
+                          // 评估条显隐开关：按需展开查看实时局面分（暗棋无此功能，不出按钮）
+                          if (!_board.isDarkMode)
+                            IconButton(
+                              icon: Icon(
+                                _showEvalBar ? Icons.visibility_off : Icons
+                                    .visibility,
+                                color: _showEvalBar ? Colors.brown : null,
+                              ),
+                              tooltip: _showEvalBar
+                                  ? '隐藏评估条'
+                                  : '显示评估条',
+                              onPressed: () {
+                                setState(() => _showEvalBar = !_showEvalBar);
+                                // 顺手记住本次选择，下次进对局页即此状态（与设置页同一存储）
+                                AppSettings.instance.setEvalBarDefaultOpen(
+                                    _showEvalBar);
+                              },
+                            ),
+                          // AI 日志开关：弹出搜索日志面板（仅 debug/profile 模式显示，正式版自动隐藏）
+                          if (!kReleaseMode)
+                            IconButton(
+                              icon: const Icon(Icons.receipt_long),
+                              tooltip: 'AI 日志',
+                              onPressed: () =>
+                                  showModalBottomSheet(
+                                    context: context,
+                                    isScrollControlled: true,
+                                    builder: (context) => const AiLogSheet(),
+                                  ),
+                            ),
+                          // 存档按钮：进行中的局面写入存档位（历史对局页可继续）；
+                          // 空局/终局/AI 思考中不可存（首手前存档无意义，思考中状态不稳定）
+                          IconButton(
+                            icon: const Icon(Icons.save),
+                            tooltip: '保存本局（存档）',
+                            onPressed: (
+                                _isGameOver || _isAiThinking ||
+                                    _board.history.isEmpty
+                            )
+                                ? null
+                                : _saveSaveSlot,
+                          ),
+                          // 重新开始按钮
+                          IconButton(
+                            icon: const Icon(Icons.refresh),
+                            tooltip: '重新开始',
+                            onPressed: _resetGame,
+                          ),
+                        ],
+                      ),
                     ),
-                  // 存档按钮：进行中的局面写入存档位（历史对局页可继续）；
-                  // 空局/终局/AI 思考中不可存（首手前存档无意义，思考中状态不稳定）
-                  IconButton(
-                    icon: const Icon(Icons.save),
-                    tooltip: '保存本局（存档）',
-                    onPressed: (
-                        _isGameOver || _isAiThinking || _board.history.isEmpty
-                    )
-                        ? null
-                        : _saveSaveSlot,
                   ),
-                  // 重新开始按钮
-                  IconButton(
-                    icon: const Icon(Icons.refresh),
-                    tooltip: '重新开始',
-                    onPressed: _resetGame,
-                  ),
-                  const Spacer(),
                   // 悔棋主按钮（无历史走法时禁用）：终局后点击即复活本局
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
