@@ -1,0 +1,162 @@
+// 设置页（一期用户偏好 + 二期对战规则）：
+// ListenableBuilder 跟随 AppSettings 变更自动重建；
+// 所有开关/选项改完即持久化——音效/评估条即时生效，
+// 规则项（思考时间/开局库/长将）从 AI 下一手生效（每手现构造搜索请求）。
+// 默认选项 = 引擎现行行为，保证不点设置时与历史版本完全一致。
+
+import 'package:flutter/material.dart';
+
+import '../services/settings_service.dart';
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('设置'), centerTitle: true),
+      backgroundColor: const Color(0xFFF5E6C8),
+      body: ListenableBuilder(
+        listenable: AppSettings.instance,
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              color: Colors.brown.shade50,
+              child: Column(
+                children: [
+                  // 音效总开关：SoundService 每次播放前读取（即时生效）
+                  SwitchListTile(
+                    secondary: const Icon(Icons.volume_up, size: 28),
+                    title: const Text('音效'),
+                    subtitle: const Text('走子 / 吃子 / 将军 / 绝杀提示音'),
+                    value: AppSettings.instance.soundOn,
+                    onChanged: AppSettings.instance.setSoundOn,
+                  ),
+                  const Divider(height: 1),
+                  // 评估条默认展开：对局页进入时的初始显隐状态
+                  SwitchListTile(
+                    secondary: const Icon(Icons.timeline, size: 28),
+                    title: const Text('评估条默认展开'),
+                    subtitle: const Text('进入对局页自动展开局面评分条（仍可随时手动收起）'),
+                    value: AppSettings.instance.evalBarDefaultOpen,
+                    onChanged: AppSettings.instance.setEvalBarDefaultOpen,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Card(
+              color: Colors.brown.shade50,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 开局库总闸：关掉后 AI 前几手直接进搜索（简单档本就不开库）
+                  SwitchListTile(
+                    secondary: const Icon(Icons.menu_book, size: 28),
+                    title: const Text('开局库'),
+                    subtitle: const Text('AI 开局前几手采用棋谱着法（简单档不启用）'),
+                    value: AppSettings.instance.bookEnabled,
+                    onChanged: AppSettings.instance.setBookEnabled,
+                  ),
+                  const Divider(height: 1),
+                  // 思考时间倍率：服务层乘算在各难度预算上并封顶 20 秒
+                  _OptionRow(
+                    icon: Icons.timer,
+                    title: 'AI 思考时间',
+                    subtitle: '各难度默认预算的整体倍率（上限 20 秒）',
+                    options: const [
+                      (0.5, '快捷 0.5×'),
+                      (1.0, '标准 1×'),
+                      (2.0, '长考 2×'),
+                    ],
+                    selected: AppSettings.instance.aiTimeMultiplier,
+                    onSelect: AppSettings.instance.setAiTimeMultiplier,
+                  ),
+                  const Divider(height: 1),
+                  // 长将规则：内部阈值 = 历史计数上限，「第 N 次禁止」= 阈值 N-1
+                  _OptionRow(
+                    icon: Icons.repeat,
+                    title: '长将规则',
+                    subtitle: '同一将军局面重复出现的禁止时机（对红黑双方一致）',
+                    options: const [
+                      (3, '第 4 次禁止'),
+                      (2, '第 3 次禁止'),
+                      (0, '允许长将'),
+                    ],
+                    selected: AppSettings.instance.perpetualCheckLimit,
+                    onSelect: AppSettings.instance.setPerpetualCheckLimit,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(
+                '音效与评估条即时生效；对战规则从 AI 下一手生效',
+                style: TextStyle(fontSize: 12, color: Colors.brown.shade600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 一组互斥选项（横向 Chips，跟随首页难度选择风格）；
+/// 泛型 T 对应设置值类型（double 倍率 / int 长将阈值）
+class _OptionRow<T> extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final List<(T, String)> options;
+  final T selected;
+  final void Function(T) onSelect;
+
+  const _OptionRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.options,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 28, color: Colors.brown.shade700),
+              const SizedBox(width: 16),
+              Text(title, style: const TextStyle(fontSize: 16)),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (value, label) in options)
+                ChoiceChip(
+                  label: Text(label),
+                  selected: selected == value,
+                  onSelected: (_) => onSelect(value),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

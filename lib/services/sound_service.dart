@@ -1,5 +1,7 @@
 import 'package:audioplayers/audioplayers.dart';
 
+import 'settings_service.dart';
+
 class SoundService {
   static final AudioPlayer _movePlayer = AudioPlayer();
   static final AudioPlayer _effectPlayer = AudioPlayer();
@@ -27,6 +29,8 @@ class SoundService {
   }
 
   static Future<void> _safePlay(AudioPlayer player, String path) async {
+    // 设置页音效开关：关闭时直接不出声（默认开，历史行为不变）
+    if (!AppSettings.instance.soundOn) return;
     try {
       await player.stop();
       await player.play(AssetSource(path));

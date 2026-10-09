@@ -16,18 +16,20 @@ import '../core/chess_board.dart';
 import '../core/chess_model.dart';
 import 'ai_log.dart';
 import 'opening_book_service.dart';
+import 'settings_service.dart';
 
 /// 传给后台 Isolate 的搜索请求（全部为可安全拷贝的简单类型）
 class AiSearchRequest {
   final GameMode mode; // 游戏模式（普通/暗棋）
   final List<int> pieceData; // 棋子网格快照
   final List<int> recentMoveData; // 最近两步走法快照
-  final List<int> positionKeys; // 最近局面键列表（48 位整数哈希，重复局面检测）
+  final List<int> positionKeys; // 最近长将复合键列表（局面×4+行方+将军，供 AI 判长将）
   final int aiColorIndex; // AI 阵营（ChessColor.index）
   final int maxDepth; // 迭代加深的最大深度
   final int timeLimitMs; // 整次走棋的硬性时间预算（毫秒）
   final int seed; // 随机种子（同分走法随机选择）
   final int gamePly; // 本局真实手数（快照盘 history 仅 2 步，供开局门控还原）
+  final int perpetualCheckLimit; // 长将禁止阈值（设置项；3=第4次禁，0=关闭）
 
   AiSearchRequest({
     required this.mode,
@@ -39,6 +41,7 @@ class AiSearchRequest {
     required this.timeLimitMs,
     required this.seed,
     required this.gamePly,
+    required this.perpetualCheckLimit,
   });
 }
 
@@ -77,6 +80,7 @@ List<String>? _runAiSearch(AiSearchRequest req) {
     timeLimitMs: req.timeLimitMs,
     logSink: logs,
     rng: Random(req.seed),
+    perpetualCheckLimit: req.perpetualCheckLimit,
   );
   // 首行为走法编码（M,起x,起y,终x,终y / M,- 表示无走法），其余为搜索日志；
   // 跨 Isolate 只传纯字符串列表，兼容安全
@@ -96,9 +100,12 @@ Future<Move?> thinkAiMove(
 }) async {
   // 开局库：命中直接返回，免起 Isolate 秒出（像人 + 省时间预算给中局）。
   // 简单档故意不开库（给玩家留胜率），暗棋局面不可透出所以跳过；
+  // 设置项“开局库”总闸关闭时同样直接走搜索；
   // 中等档只吃前 4 个整步（8 半步）的库，困难档全库开放——
   // 实际开局回合上限由库自身遍历深度控制，超深度自然 miss 转搜索
-  if (difficulty != AIDifficulty.easy && !board.isDarkMode) {
+  if (AppSettings.instance.bookEnabled &&
+      difficulty != AIDifficulty.easy &&
+      !board.isDarkMode) {
     final book = OpeningBookService.book;
     final maxPlies = difficulty == AIDifficulty.medium ? 8 : 999;
     if (book != null && board.plyCount <= maxPlies) {
@@ -114,7 +121,14 @@ Future<Move?> thinkAiMove(
       }
     }
   }
-  final (maxDepth, timeLimitMs) = aiParamsForDifficulty(difficulty);
+  var (maxDepth, timeLimitMs) = aiParamsForDifficulty(difficulty);
+  // 设置项“AI 思考时间”倍率（0.5/1/2 三档）：每手现构造请求，改动下一手即生效；
+  // 下限 100ms/上限 20s 护栏，防调错导致失控长考或搜不了一手
+  timeLimitMs =
+      (timeLimitMs * AppSettings.instance.aiTimeMultiplier).round().clamp(
+        100,
+        20000,
+      );
   final req = AiSearchRequest(
     mode: board.mode,
     pieceData: board.encodePieceSnapshot(),
@@ -125,6 +139,7 @@ Future<Move?> thinkAiMove(
     timeLimitMs: timeLimitMs,
     seed: Random().nextInt(0x7FFFFFFF),
     gamePly: board.plyCount,
+    perpetualCheckLimit: AppSettings.instance.perpetualCheckLimit,
   );
 
   List<String>? raw;
@@ -143,7 +158,12 @@ Future<Move?> thinkAiMove(
     // 任何异常/超时都不允许 AI 静止：输出日志后降级为主线程浅层同步搜索
     debugPrint('AI search error: $e\n$s');
     AiLog.instance.appendAll(['[AI] 搜索异常: $e（已降级简单深度搜索）']);
-    return ChessAI.getBestMove(board, aiColor, difficulty: AIDifficulty.easy);
+    return ChessAI.getBestMove(
+      board,
+      aiColor,
+      difficulty: AIDifficulty.easy,
+      perpetualCheckLimit: AppSettings.instance.perpetualCheckLimit,
+    );
   }
 
   if (raw == null || raw.isEmpty) return null;

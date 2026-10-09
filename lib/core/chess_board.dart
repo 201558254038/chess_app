@@ -36,6 +36,9 @@ class ChessBoard {
   final List<ChessPiece> eatenRedPieces = []; // 被吃掉的红方棋子列表
   final List<ChessPiece> eatenBlackPieces = []; // 被吃掉的黑方棋子列表
   final List<int> _positionKeyHistory = []; // 历史局面哈希（48 位整数），用于 AI 避免重复局面
+  // 长将检测复合键历史：局面哈希×4 + 行方权(红走=2/黑走=0) + 是否被将军(1/0)；
+  // 专供根节点识别“同方轮走且将军”的重复局面，实现“超过 3 次不变着将军禁止该着”
+  final List<int> _checkKeyHistory = [];
 
   /// 快照还原盘的手数偏移：真实对局盘为 0（history 完整）；AI 搜索盘
   /// 仅还原最近 2 步走法，用该偏移补回真实手数，供开局抖动/出子激励
@@ -67,6 +70,7 @@ class ChessBoard {
     }
     history.clear();
     _positionKeyHistory.clear();
+    _checkKeyHistory.clear();
 
     // 按模式布置棋局
     if (mode == GameMode.dark) {
@@ -76,6 +80,8 @@ class ChessBoard {
     }
     // 记录初始局面的哈希
     _positionKeyHistory.add(computeHash());
+    // 记录初始局面长将复合键（开局红先走、红未被将军）
+    _checkKeyHistory.add(perpetualKey(ChessColor.red));
   }
 
   /// 普通模式初始化：按传统中国象棋开局布置双方棋子
@@ -538,6 +544,12 @@ class ChessBoard {
     pieces[fromRow][fromCol] = null;
     lastMove = move; // 记录上一步走法（用于高亮绘制）
     _positionKeyHistory.add(computeHash()); // 记录局面哈希
+    // 记录本步落定后的长将复合键：下一步行方 = 走子方的对家，
+    // 复合键把“局面+行方+是否被将军”编进一个 int，供 AI 根节点判长将
+    final nextMover = fromPiece.color == ChessColor.red
+        ? ChessColor.black
+        : ChessColor.red;
+    _checkKeyHistory.add(perpetualKey(nextMover));
   }
 
   /// 撤销上一步走法，还原棋盘状态
@@ -581,6 +593,9 @@ class ChessBoard {
     }
     if (_positionKeyHistory.isNotEmpty) {
       _positionKeyHistory.removeLast();
+    }
+    if (_checkKeyHistory.isNotEmpty) {
+      _checkKeyHistory.removeLast();
     }
 
     return true;
@@ -658,6 +673,19 @@ class ChessBoard {
     if (start < 0) start = 0;
     return _positionKeyHistory.sublist(start);
   }
+
+  /// 长将检测复合键：`当前局面哈希 × 4 + 行方权(红走=2/黑走=0) + 是否被将军(1/0)`。
+  /// 基数与 [computeHash] 一致（48 位），×4 后 < 2^50，Web/VM 均精确；并入行方
+  /// 与将军位，确保只有“同方轮走且处于将军”的同一局面才互相匹配，供 AI 根节点
+  /// 统计同一将军局面重复次数、执行“超过 3 次不变着即禁止该着”。
+  int perpetualKey(ChessColor mover) {
+    final moverBit = mover == ChessColor.red ? 2 : 0;
+    final inCheck = isKingInCheck(mover) ? 1 : 0;
+    return computeHash() * 4 + moverBit + inCheck;
+  }
+
+  /// 历史长将复合键列表（只读视图）：供 AI 根节点判长将使用
+  List<int> get checkKeyHistory => _checkKeyHistory;
 
   /// 马的 8 个“相对被攻击格”偏移（用于反向定位能攻到目标格的马）
   static const List<List<int>> _knightAttackOffsets = [
@@ -910,9 +938,14 @@ class ChessBoard {
     return data;
   }
 
-  /// 获取最近 count 步的局面键列表（供快照传输）
-  List<int> snapshotPositionKeys([int count = 10]) =>
-      getRecentPositionKeys(count);
+  /// 获取最近 count 步的长将复合键列表（供快照跨 Isolate 传输，AI 判长将用）；
+  /// 窗口取足够大以容纳“同一将军局面重复到第 4 次”所需的循环长度
+  List<int> snapshotPositionKeys([int count = 60]) {
+    if (_checkKeyHistory.isEmpty) return [];
+    int start = _checkKeyHistory.length - count;
+    if (start < 0) start = 0;
+    return _checkKeyHistory.sublist(start);
+  }
 
   /// 从快照还原一个仅供 AI 搜索使用的棋盘副本（不触发 initBoard）
   factory ChessBoard.fromSnapshot({
@@ -964,8 +997,8 @@ class ChessBoard {
       if (board.plyOffset < 0) board.plyOffset = 0;
     }
 
-    // 还原局面键历史（AI 重复局面检测依赖）
-    board._positionKeyHistory.addAll(positionKeys);
+    // 还原长将复合键历史（AI 根节点判长将依赖；快照盘无需原始局面键）
+    board._checkKeyHistory.addAll(positionKeys);
     return board;
   }
 }

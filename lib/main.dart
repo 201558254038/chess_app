@@ -6,10 +6,13 @@ import 'package:flutter/material.dart';
 
 import 'pages/home_page.dart';
 import 'services/opening_book_service.dart';
+import 'services/settings_service.dart';
 
 /// 应用入口函数，启动 Flutter 应用
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 设置须先于首帧读完（首页/对局页 build 即读取）：失败静默用默认值，不阻塞启动
+  await AppSettings.load();
   // 开局库异步加载（不阻塞首帧）：AI 首着最早也在数百毫秒之后，
   // 万一未就绪仅退化为一次普通搜索，无正确性影响
   OpeningBookService.load();

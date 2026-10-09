@@ -10,10 +10,12 @@ import '../core/chess_ai.dart';
 import '../core/chess_board.dart';
 import '../core/chess_model.dart';
 import '../services/ai_engine_service.dart';
+import '../services/settings_service.dart';
 import '../services/sound_service.dart';
 import '../widgets/ai_log_sheet.dart';
 import '../widgets/board_metrics.dart';
 import '../widgets/chess_board_widget.dart';
+import '../widgets/eval_bar.dart';
 
 /// 象棋对战主页面（StatefulWidget）
 /// 承载棋盘渲染、用户交互、AI 走棋、游戏状态判定等核心 UI 逻辑
@@ -44,6 +46,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
   bool _isGameOver = false; // 游戏是否已结束
   bool _isAiThinking = false; // AI 是否正在后台搜索（防止重复触发）
   int _aiGeneration = 0; // AI 搜索代数：棋盘变动（悔棋/重开）时递增，用于作废过期的搜索结果
+  bool _showEvalBar =
+      AppSettings.instance.evalBarDefaultOpen; // 初始展开态跟随设置项（默认收起）
 
   /// 玩家执子颜色与 AI 执子颜色：AI 恒为玩家对侧，红方始终先行
   ChessColor get _humanColor => widget.humanColor;
@@ -440,11 +444,28 @@ class _ChessGamePageState extends State<ChessGamePage> {
         ? Colors.red
         : Colors.black;
 
+    // 局面评估改到展开时才在 EvalBar 处现算（纯静态读盘，不走搜索）；
+    // 暗棋不做评估条（evaluateBoard 暗棋近似会泄露暗子真实子力）
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('中国象棋'),
         centerTitle: true,
         actions: [
+          // 评估条显隐开关：按需展开查看实时局面分（暗棋无此功能，不出按钮）
+          if (!_board.isDarkMode)
+            IconButton(
+              icon: Icon(
+                _showEvalBar ? Icons.visibility_off : Icons.visibility,
+                color: _showEvalBar ? Colors.brown : null,
+              ),
+              tooltip: _showEvalBar ? '隐藏评估条' : '显示评估条',
+              onPressed: () {
+                setState(() => _showEvalBar = !_showEvalBar);
+                // 顺手记住本次选择，下次进对局页即此状态（与设置页同一存储）
+                AppSettings.instance.setEvalBarDefaultOpen(_showEvalBar);
+              },
+            ),
           // AI 日志开关：弹出搜索日志面板（仅 debug/profile 模式显示，正式版自动隐藏）
           if (!kReleaseMode)
             IconButton(
@@ -539,6 +560,19 @@ class _ChessGamePageState extends State<ChessGamePage> {
               ],
             ),
           ),
+
+          // 局面评估横条：红左黑右、等分=均势、红优红多（暗棋不提供，默认收起）
+          if (!_board.isDarkMode && _showEvalBar)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: EvalBar(
+                scoreRed: ChessAI.evaluateBoard(
+                  _board,
+                  ChessColor.red,
+                  mover: _currentTurn,
+                ),
+              ),
+            ),
 
           // 棋盘区域：保持 9:10 比例，使用 GestureDetector 捕获点击，CustomPaint 绘制
           Expanded(

@@ -2,7 +2,11 @@
 
 import 'package:chess_app/core/chess_board.dart';
 import 'package:chess_app/core/chess_model.dart';
+import 'package:chess_app/pages/game_page.dart';
 import 'package:chess_app/pages/home_page.dart';
+import 'package:chess_app/pages/settings_page.dart';
+import 'package:chess_app/services/settings_service.dart';
+import 'package:chess_app/widgets/eval_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,6 +19,74 @@ void main() {
     expect(find.text('人机对战'), findsOneWidget);
     expect(find.text('暗象棋'), findsOneWidget);
     expect(find.text('暗棋人机'), findsOneWidget);
+    // 设置入口存在
+    expect(find.text('设置'), findsOneWidget);
+  });
+
+  testWidgets('设置页渲染开关与对战规则项且切换即时生效', (WidgetTester tester) async {
+    // 显式恢复默认态，不依赖其他用例的执行顺序
+    AppSettings.instance.setSoundOn(true);
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    expect(find.text('音效'), findsOneWidget);
+    expect(find.text('评估条默认展开'), findsOneWidget);
+
+    // 点音效 Switch → 单例值翻转
+    await tester.tap(find.byType(Switch).first);
+    await tester.pump();
+    expect(AppSettings.instance.soundOn, isFalse);
+
+    // 再点恢复默认（避免污染同文件后续用例）
+    await tester.tap(find.byType(Switch).first);
+    await tester.pump();
+    expect(AppSettings.instance.soundOn, isTrue);
+
+    // 二期对战规则项在屏外：滚到长将规则处，途经项均渲染
+    await tester.dragUntilVisible(
+      find.text('长将规则'),
+      find.byType(ListView),
+      const Offset(0, -120),
+    );
+    await tester.pump();
+    expect(find.text('开局库'), findsOneWidget);
+    expect(find.text('AI 思考时间'), findsOneWidget);
+    expect(find.text('长将规则'), findsOneWidget);
+
+    // 点「第 3 次禁止」→ 单例阈值 2；再点「第 4 次禁止」恢复默认
+    await tester.tap(find.text('第 3 次禁止'));
+    await tester.pump();
+    expect(AppSettings.instance.perpetualCheckLimit, 2);
+    await tester.tap(find.text('第 4 次禁止'));
+    await tester.pump();
+    expect(AppSettings.instance.perpetualCheckLimit, 3);
+  });
+
+  testWidgets('普通对局页评估条默认隐藏，点按钮可展开', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: ChessGamePage(isPvP: true)),
+    );
+    await tester.pump();
+    // 默认收起，不常驻占屏
+    expect(find.byType(EvalBar), findsNothing);
+    // 点工具栏开关展开
+    await tester.tap(find.byTooltip('显示评估条'));
+    await tester.pump();
+    expect(find.byType(EvalBar), findsOneWidget);
+    // 再点收起
+    await tester.tap(find.byTooltip('隐藏评估条'));
+    await tester.pump();
+    expect(find.byType(EvalBar), findsNothing);
+  });
+
+  testWidgets('暗棋对局页隐藏评估横条', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ChessGamePage(isPvP: true, gameMode: GameMode.dark),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(EvalBar), findsNothing);
+    // 暗棋无评估条，连显隐开关按钮也不出现
+    expect(find.byTooltip('显示评估条'), findsNothing);
   });
 
   test('普通棋盘初始化：32 子、红帅黑将就位', () {

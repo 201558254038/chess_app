@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/chess_ai.dart'; // AIDifficulty
 import '../core/chess_model.dart';
 import 'game_page.dart';
+import 'settings_page.dart';
 
 /// 游戏模式选择首页
 class GameModePage extends StatelessWidget {
@@ -300,6 +301,19 @@ class GameModePage extends StatelessWidget {
               icon: const Icon(Icons.dark_mode_outlined, size: 28),
               label: const Text('暗棋人机', style: TextStyle(fontSize: 20)),
               onPressed: () => _showDarkAIDifficultyDialog(context),
+            ),
+            const SizedBox(height: 36),
+
+            // 设置入口（音效/评估条等偏好项）
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (context) => const SettingsPage()),
+              ),
+              icon: const Icon(Icons.settings, size: 20),
+              label: const Text('设置'),
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.brown.shade800,
+              ),
             ),
           ],
         ),
