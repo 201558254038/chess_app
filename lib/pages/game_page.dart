@@ -681,10 +681,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
               ),
             ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,hildren: [
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
                 /// 左侧：游戏模式（文案短，少占配额）
                 Expanded(
-                  fflex: 2,
+                  flex: 2,
                   child: Text(
                     modeTitle,
                     textAlign: TextAlign.center,
