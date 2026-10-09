@@ -19,6 +19,7 @@ class ChessBoardWidget extends StatefulWidget {
   final Point<int>? selectedPoint;
   final List<Point<int>> legalMoves;
   final bool flip; // 是否 180° 翻转视角（玩家执黑时让自己的子始终在下方）
+  final Move? hintMove; // 支招高亮：推荐走法的起点/终点标记（仅对局页传入，默认无）
 
   const ChessBoardWidget({
     super.key,
@@ -26,6 +27,7 @@ class ChessBoardWidget extends StatefulWidget {
     required this.selectedPoint,
     required this.legalMoves,
     this.flip = false,
+    this.hintMove,
   });
 
   @override
@@ -41,6 +43,8 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
   List<Point<int>> get legalMoves => widget.legalMoves;
 
   bool get flip => widget.flip;
+
+  Move? get hintMove => widget.hintMove;
 
   // 被吃子尸体：攻击方抛物线飞行期间目标格不能空着，
   // 尸体原地驻留到飞行结束，再淡出收尸（时长与 _ArcMover 同公式联动）
@@ -136,11 +140,54 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
               ..._buildPieces(px, py, cw, ch, pieceRadius),
               if (board.isDarkMode)
                 ..._buildEatenPieces(px, py, cw, ch, pieceRadius),
+              // 支招标记画在最上层：起点套环、终点圆点，浮于棋子之上
+              ..._buildHintMarkers(px, py, cw, ch, pieceRadius),
             ],
           ),
         );
       },
     );
+  }
+
+  /// 支招标记：琥珀色——起点套环提示动哪子，终点圆点提示落到哪；
+  /// IgnorePointer 使浮层不拦截点击（否则起点棋子会被标记遮挡无法选中）
+  List<Widget> _buildHintMarkers(
+    double px,
+    double py,
+    double cw,
+    double ch,
+    double radius,
+  ) {
+    final mv = hintMove;
+    if (mv == null) return const [];
+    Widget marker(Point<int> p, {required bool isFrom}) {
+      // 翻转视角下同步反演到显示坐标（与棋子绘制同一变换）
+      final disp = BoardMetrics.toDisplay(p, flip);
+      final center = Offset(px + disp.y * cw, py + disp.x * ch);
+      final size = isFrom ? radius * 2.4 : radius * 1.0;
+      return Positioned(
+        left: center.dx - size / 2,
+        top: center.dy - size / 2,
+        width: size,
+        height: size,
+        child: IgnorePointer(
+          child: Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: isFrom
+                  ? Border.all(color: Colors.amber.shade800, width: 3.5)
+                  : null,
+              color: isFrom ? null : Colors.amber.shade800,
+              boxShadow: const [
+                BoxShadow(color: Colors.black26, blurRadius: 4),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return [marker(mv.from, isFrom: true), marker(mv.to, isFrom: false)];
   }
 
   List<Widget> _buildPieces(

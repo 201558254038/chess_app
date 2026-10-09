@@ -54,6 +54,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
   int _aiGeneration = 0; // AI 搜索代数：棋盘变动（悔棋/重开）时递增，用于作废过期的搜索结果
   bool _showEvalBar =
       AppSettings.instance.evalBarDefaultOpen; // 初始展开态跟随设置项（默认收起）
+  Move? _hintMove; // 支招高亮（推荐走法起/终点），棋盘一变即清零
+  bool _isHintThinking = false; // 支招搜索进行中（按钮转圈与防重复触发）
 
   /// 玩家执子颜色与 AI 执子颜色：AI 恒为玩家对侧，红方始终先行
   ChessColor get _humanColor => widget.humanColor;
@@ -291,6 +293,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _board.reset();
       _initialPieceData = _board.encodePieceSnapshot(); // 重开局刷新回放起点
       _selectedPoint = null;
+      _hintMove = null; // 重开作废旧支招
       _currentTurn = ChessColor.red;
       _isGameOver = false;
     });
@@ -394,6 +397,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
           .contains(Point<int>(row, col))) {
         _board.makeMove(fromRow, fromCol, row, col);
         _selectedPoint = null;
+        _hintMove = null; // 落子即消化支招，高亮不再适用新局面
         // 走子后切换回合到对方
         _currentTurn = _currentTurn == ChessColor.red
             ? ChessColor.black
@@ -463,6 +467,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     if (move != null) {
       setState(() {
         _board.makeMove(move.from.x, move.from.y, move.to.x, move.to.y);
+        _hintMove = null; // AI 落子同样作废未执行的支招
         _currentTurn = _humanColor;
 
         _checkGameOver();
@@ -494,6 +499,47 @@ class _ChessGamePageState extends State<ChessGamePage> {
     );
   }
 
+  /// 支招：用 AI 引擎搜索当前行方推荐一手，仅高亮盘面不代走。
+  /// 难度取本局难度与中等的较大者（支招应有参考价值，简单局也不给水招）；
+  /// 人人局固定中等；开局库/时间倍率等设置由 thinkAiMove 内部统一生效；
+  /// 异步期间用全局手数校验：思考中玩家走子/悔棋则丢弃过期结果
+  void _showHint() async {
+    if (_isGameOver || _isHintThinking) return;
+    if (!widget.isPvP && _currentTurn == _aiColor) return; // 轮到 AI 时无招可支
+
+    final hintColor = _currentTurn;
+    final hintDifficulty = widget.isPvP ||
+        widget.difficulty == AIDifficulty.easy
+        ? AIDifficulty.medium
+        : widget.difficulty;
+    final plyAtRequest = _board.plyCount;
+
+    setState(() {
+      _isHintThinking = true;
+      _hintMove = null;
+    });
+
+    Move? mv;
+    try {
+      mv = await thinkAiMove(_board, hintColor, difficulty: hintDifficulty);
+    } finally {
+      if (mounted) setState(() => _isHintThinking = false);
+    }
+
+    if (!mounted) return;
+    if (plyAtRequest != _board.plyCount) return; // 搜索期间盘面已变，招数过期
+    if (mv == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('当前方已无合法走法'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    setState(() => _hintMove = mv);
+  }
+
   /// 获取 AI 难度的中文显示文本
   String _getDifficultyText() {
     switch (widget.difficulty) {
@@ -514,6 +560,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     _aiGeneration++; // 作废 AI 正在思考中的搜索结果，防止悔棋后旧结果落盘
 
     setState(() {
+      _hintMove = null; // 局面回退，未执行的支招作废
       if (_isGameOver) {
         // 终局复活：人机局末手若属 AI（其绝杀/吃将得手），多撤一手连玩家劣着一起回退
         int steps = 1;
@@ -694,6 +741,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
                           selectedPoint: _selectedPoint,
                           legalMoves: legalMoves,
                           flip: _flipped,
+                          hintMove: _hintMove,
                         ),
                       );
                     },
@@ -717,6 +765,30 @@ class _ChessGamePageState extends State<ChessGamePage> {
               ),
               child: Row(
                 children: [
+                  // 支招按钮：AI 推荐当前行方一手并高亮起终点，不代走；
+                  // 搜索中转圈代替图标；轮到 AI/终局/思考中禁用
+                  IconButton(
+                    icon: _isHintThinking
+                        ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: Colors.amber,
+                      ),
+                    )
+                        : const Icon(
+                      Icons.lightbulb,
+                      color: Colors.amber,
+                    ),
+                    tooltip: '支招（提示下一步）',
+                    onPressed:
+                    _isGameOver ||
+                        _isHintThinking ||
+                        (!widget.isPvP && _currentTurn == _aiColor)
+                        ? null
+                        : _showHint,
+                  ),
                   // 评估条显隐开关：按需展开查看实时局面分（暗棋无此功能，不出按钮）
                   if (!_board.isDarkMode)
                     IconButton(
