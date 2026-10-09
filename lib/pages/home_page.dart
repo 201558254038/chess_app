@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/chess_ai.dart'; // AIDifficulty
 import '../core/chess_model.dart';
 import 'game_page.dart';
+import 'history_page.dart';
 import 'settings_page.dart';
 
 /// 游戏模式选择首页
@@ -304,16 +305,39 @@ class GameModePage extends StatelessWidget {
             ),
             const SizedBox(height: 36),
 
-            // 设置入口（音效/评估条等偏好项）
-            TextButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (context) => const SettingsPage()),
-              ),
-              icon: const Icon(Icons.settings, size: 20),
-              label: const Text('设置'),
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.brown.shade800,
-              ),
+            // 历史对局与设置入口（底部文字按钮行）
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // 历史对局入口（往局棋谱列表 + 回放）
+                TextButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => const HistoryPage(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.history, size: 20),
+                  label: const Text('历史对局'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.brown.shade800,
+                  ),
+                ),
+                const SizedBox(width: 24),
+
+                // 设置入口（音效/评估条等偏好项）
+                TextButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => const SettingsPage(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.settings, size: 20),
+                  label: const Text('设置'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.brown.shade800,
+                  ),
+                ),
+              ],
             ),
           ],
         ),

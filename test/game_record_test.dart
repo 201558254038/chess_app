@@ -1,0 +1,160 @@
+// 历史对局记录测试
+// 覆盖三层：
+// 1. GameRecord JSON 序列化往返（元信息 + 360 int 快照 + 走子序列逐字段等价）；
+// 2. GameRecordService 持久化：追加顺序（新→旧）、prefs 落盘可解析、
+//    容量封顶 kMaxRecords 淘汰最旧、删除/清空；
+// 3. 回放重建等价性（核心验收）：初始快照 + 逐步 makeMove 重建的终盘，
+//    与原盘 encodePieceSnapshot 完全一致——普通与暗棋（含吃子/翻面）双模式。
+
+import 'dart:convert';
+
+import 'package:chess_app/core/chess_board.dart';
+import 'package:chess_app/core/chess_model.dart';
+import 'package:chess_app/services/game_record_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+GameRecord _makeRecord(String id, {ChessColor winner = ChessColor.red}) =>
+    GameRecord(
+      id: id,
+      time: DateTime(2026, 10, 9, 12, 30),
+      mode: GameMode.normal,
+      isPvP: false,
+      difficultyText: '中等',
+      humanColor: ChessColor.red,
+      winner: winner,
+      reason: '绝杀！无路可走！',
+      initialPieceData: ChessBoard().encodePieceSnapshot(),
+      moves: const [
+        [7, 7, 7, 4], // 炮二平五
+        [2, 7, 2, 4], // 黑炮同名回应
+        [9, 2, 7, 1], // 马跳边
+      ],
+    );
+
+void main() {
+  setUp(() {
+    // 每个用例独立的 prefs 与服务内存态（服务是进程级静态，须显式复位）
+    SharedPreferences.setMockInitialValues({});
+    GameRecordService.resetForTest();
+  });
+
+  group('GameRecord 序列化', () {
+    test('toJson/fromJson 往返逐字段等价', () {
+      final back = GameRecord.fromJson(
+        jsonDecode(jsonEncode(_makeRecord('a1'))) as Map<String, dynamic>,
+      );
+      expect(back.id, 'a1');
+      expect(back.time, DateTime(2026, 10, 9, 12, 30));
+      expect(back.mode, GameMode.normal);
+      expect(back.isPvP, isFalse);
+      expect(back.difficultyText, '中等');
+      expect(back.humanColor, ChessColor.red);
+      expect(back.winner, ChessColor.red);
+      expect(back.reason, contains('绝杀'));
+      expect(back.initialPieceData, hasLength(10 * 9 * 4));
+      expect(back.moves, _makeRecord('a1').moves);
+    });
+  });
+
+  group('GameRecordService 持久化', () {
+    test('追加后新→旧排列，且 prefs 落盘 JSON 可解析回等价记录', () async {
+      await GameRecordService.append(_makeRecord('r1'));
+      await GameRecordService.append(
+        _makeRecord('r2', winner: ChessColor.black),
+      );
+      expect(GameRecordService.records.map((r) => r.id), ['r2', 'r1']);
+
+      final prefs = await SharedPreferences.getInstance();
+      final list = jsonDecode(prefs.getString('game_records')!) as List;
+      expect(list, hasLength(2));
+      expect(GameRecord.fromJson(list[0] as Map<String, dynamic>).id, 'r2');
+    });
+
+    test('超过容量上限淘汰最旧记录', () async {
+      for (int i = 0; i < GameRecordService.kMaxRecords + 5; i++) {
+        await GameRecordService.append(_makeRecord('id$i'));
+      }
+      expect(
+        GameRecordService.records,
+        hasLength(GameRecordService.kMaxRecords),
+      );
+      expect(
+        GameRecordService.records.first.id,
+        'id${GameRecordService.kMaxRecords + 4}',
+      );
+      expect(GameRecordService.records.last.id, 'id5'); // id0..id4 被淘汰
+    });
+
+    test('删除单局与清空全部同步落盘', () async {
+      await GameRecordService.append(_makeRecord('x1'));
+      await GameRecordService.append(_makeRecord('x2'));
+      await GameRecordService.remove('x1');
+      expect(GameRecordService.records.map((r) => r.id), ['x2']);
+
+      await GameRecordService.clear();
+      expect(GameRecordService.records, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('game_records'), '[]'); // 空表以 "[]" 存续
+    });
+  });
+
+  group('回放重建等价性', () {
+    /// 通用断言：初始快照 + 走子序列重建终盘，与原盘逐格一致
+    void expectReplayEquivalent(
+      ChessBoard original,
+      List<int> initSnapshot,
+      List<List<int>> moves,
+    ) {
+      final replay = ChessBoard.fromSnapshot(
+        mode: original.mode,
+        pieceData: initSnapshot,
+        recentMoveData: const [-1, -1, -1, -1, -1, -1, -1, -1],
+        positionKeys: const [],
+      );
+      for (final m in moves) {
+        replay.makeMove(m[0], m[1], m[2], m[3]);
+      }
+      expect(replay.encodePieceSnapshot(), original.encodePieceSnapshot());
+      expect(replay.history.length, moves.length);
+      // 悔棋逐步回退也应回到初始盘（步进/步退对称性）
+      for (int i = 0; i < moves.length; i++) {
+        replay.undoMove();
+      }
+      expect(replay.encodePieceSnapshot(), initSnapshot);
+    }
+
+    test('普通模式：走子+吃子序列重建一致', () {
+      final board = ChessBoard();
+      final init = board.encodePieceSnapshot();
+      final moves = [
+        [7, 7, 7, 4], // 红炮平中
+        [2, 1, 7, 1], // 黑炮沉底吃红炮
+        [9, 1, 7, 2], // 红马腾挪
+        [7, 1, 6, 2], // 黑炮吃红兵
+      ];
+      for (final m in moves) {
+        board.makeMove(m[0], m[1], m[2], m[3]);
+      }
+      expectReplayEquivalent(board, init, moves);
+    });
+
+    test('暗棋模式：随机布局固化 + 翻面重建一致', () {
+      final board = ChessBoard(mode: GameMode.dark);
+      final init = board.encodePieceSnapshot();
+      // 暗棋回放必须依赖 init 快照：随机布局无法从规则重排
+      final moves = [
+        [9, 0, 8, 0], // 出子（行 8 恒空）
+        [8, 0, 7, 0],
+        [0, 0, 1, 0],
+        [7, 0, 6, 0], // 吃掉初始布局在 (6,0) 的暗子
+      ];
+      for (final m in moves) {
+        board.makeMove(m[0], m[1], m[2], m[3]);
+      }
+      expectReplayEquivalent(board, init, moves);
+      // 走子链上的红子经 makeMove 规则翻明，回放盘同样应为明棋
+      expect(board.pieces[6][0]!.revealed, isTrue);
+    });
+  });
+}

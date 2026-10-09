@@ -10,6 +10,7 @@ import '../core/chess_ai.dart';
 import '../core/chess_board.dart';
 import '../core/chess_model.dart';
 import '../services/ai_engine_service.dart';
+import '../services/game_record_service.dart';
 import '../services/settings_service.dart';
 import '../services/sound_service.dart';
 import '../widgets/ai_log_sheet.dart';
@@ -41,6 +42,7 @@ class ChessGamePage extends StatefulWidget {
 /// 象棋对战页面的状态类
 class _ChessGamePageState extends State<ChessGamePage> {
   late final ChessBoard _board; // 棋盘数据与规则对象
+  late final List<int> _initialPieceData; // 开局瞬间盘面快照（历史记录的回放起点）
   Point<int>? _selectedPoint; // 当前选中的棋子坐标（null 表示未选中）
   ChessColor _currentTurn = ChessColor.red; // 当前轮到哪方走棋（红方先行）
   bool _isGameOver = false; // 游戏是否已结束
@@ -62,6 +64,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
   void initState() {
     super.initState();
     _board = ChessBoard(mode: widget.gameMode);
+    // 固化开局盘面：暗棋布局随机，回放必须从真实起点重建（重开时在
+    // _resetGame 里重新捕获）
+    _initialPieceData = _board.encodePieceSnapshot();
     SoundService.init();
     _maybeTriggerAiOpening();
   }
@@ -151,10 +156,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
-  /// 弹出游戏结束对话框，显示胜利方与胜利原因，并提供"再来一局"按钮
+  /// 弹出游戏结束对话框，显示胜利方与胜利原因，提供"再来一局"按钮；
+  /// 右上角×仅关闭弹窗回棋盘（终局态保留），便于没注意到被将杀时
+  /// 查看盘面并通过悔棋复活本局（见 _undo 的终局复活分支）
   /// [winner] 获胜方颜色，[reason] 胜利原因说明
   void _showWinnerDialog(ChessColor winner, {required String reason}) {
     _isGameOver = true;
+    _saveGameRecord(winner, reason); // 终局自动写入历史对局记录
     // 根据模式显示不同的胜利文案（人机模式按 AI 侧标注 AI/你）
     String winnerText;
     if (widget.isPvP) {
@@ -170,7 +178,23 @@ class _ChessGamePageState extends State<ChessGamePage> {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: Text('游戏结束 ($reason)', textAlign: TextAlign.center),
+        title: Row(
+          children: [
+            const Spacer(),
+            // 标题居中：左右等宽占位把文本钉在中央，右侧留给关闭叉叉
+            Flexible(
+              child: Text(
+                '游戏结束 ($reason)',
+                textAlign: TextAlign.center,
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close, size: 22),
+              tooltip: '关闭（回到棋盘，可悔棋复活）',
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ),
         content: Text(
           winnerText,
           textAlign: TextAlign.center,
@@ -201,6 +225,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     _aiGeneration++; // 作废 AI 正在思考中的搜索结果
     setState(() {
       _board.reset();
+      _initialPieceData = _board.encodePieceSnapshot(); // 重开局刷新回放起点
       _selectedPoint = null;
       _currentTurn = ChessColor.red;
       _isGameOver = false;
@@ -382,6 +407,29 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
+  /// 将本局写入历史记录：走子序列取自 history（已是含悔棋后的真实路径），
+  /// 起点用开局瞬间固化的快照，回放时逐步 makeMove 即可确定性重现全程
+  void _saveGameRecord(ChessColor winner, String reason) {
+    final now = DateTime.now();
+    GameRecordService.append(
+      GameRecord(
+        id: now.microsecondsSinceEpoch.toString(),
+        time: now,
+        mode: _board.mode,
+        isPvP: widget.isPvP,
+        difficultyText: widget.isPvP ? '' : _getDifficultyText(),
+        humanColor: _humanColor,
+        winner: winner,
+        reason: reason,
+        initialPieceData: _initialPieceData,
+        moves: [
+          for (final r in _board.history)
+            [r.move.from.x, r.move.from.y, r.move.to.x, r.move.to.y],
+        ],
+      ),
+    );
+  }
+
   /// 获取 AI 难度的中文显示文本
   String _getDifficultyText() {
     switch (widget.difficulty) {
@@ -395,14 +443,31 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 悔棋：人人模式撤销 1 步；人机模式 AI 已应棋时撤销 2 步（AI + 玩家各 1 步），
-  /// AI 尚未落子（思考中）时仅撤销玩家 1 步，均恢复轮到玩家
+  /// AI 尚未落子（思考中）时仅撤销玩家 1 步，均恢复轮到玩家；
+  /// 已终局（关掉结算弹窗后点悔棋）时先复活本局：AI 致终局的最后一手
+  /// 连同玩家前一手一起撤销（玩家获得规避机会），玩家自己走出终局则仅撤 1 手
   void _undo() {
-    if (_isGameOver) return;
-
     _aiGeneration++; // 作废 AI 正在思考中的搜索结果，防止悔棋后旧结果落盘
 
     setState(() {
-      if (widget.isPvP) {
+      if (_isGameOver) {
+        // 终局复活：人机局末手若属 AI（其绝杀/吃将得手），多撤一手连玩家劣着一起回退
+        int steps = 1;
+        if (!widget.isPvP && _board.history.length >= 2) {
+          final mv = _board.history.last.move; // 末手走完后棋子恒在终点
+          final mover = _board.pieces[mv.to.x][mv.to.y];
+          if (mover != null && mover.color == _aiColor) steps = 2;
+        }
+        for (int i = 0; i < steps; i++) {
+          _board.undoMove();
+        }
+        _selectedPoint = null;
+        // 红恒先手：撤销后按剩余手数奇偶还原行方，四模式统一成立
+        _currentTurn = _board.history.length.isEven
+            ? ChessColor.red
+            : ChessColor.black;
+        _isGameOver = false;
+      } else if (widget.isPvP) {
         // 双人模式：撤销 1 步
         if (_board.undoMove()) {
           _selectedPoint = null;
@@ -425,6 +490,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _currentTurn = _humanColor; // 重新轮到玩家
       }
     });
+
+    // 终局复活后一般恰轮到玩家；极端情形（如一着速败局）轮到 AI 时补触发一手
+    if (!widget.isPvP && !_isGameOver && _currentTurn == _aiColor) {
+      Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
+    }
   }
 
   /// 构建对战页面 UI：顶部信息栏（模式 + 当前回合）+ 棋盘绘制区
@@ -547,7 +617,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
                       Icon(Icons.circle, color: turnColor, size: 16),
                       const SizedBox(width: 6),
                       Text(
-                        '$turnTitle回合',
+                        // 关掉结算弹窗后棋盘处于终局态：明示可悔棋复活或重开，
+                        // 避免点击无响应疑似卡死
+                        _isGameOver ? '已结束 · 可悔棋复活' : '$turnTitle回合',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
