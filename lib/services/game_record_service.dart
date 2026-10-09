@@ -18,14 +18,14 @@ import '../core/chess_model.dart';
 
 /// 一局历史对局的完整记录（不可变值对象，JSON 可序列化）
 class GameRecord {
-  final String id; // 唯一标识（终局时刻微秒戳）
-  final DateTime time; // 终局时间
+  final String id; // 唯一标识（写入时刻微秒戳）
+  final DateTime time; // 写入时间（终局或存档时刻）
   final GameMode mode; // 普通 / 暗棋
   final bool isPvP; // 人人 / 人机
   final String difficultyText; // 人机难度中文文案（人人局为空串）
   final ChessColor humanColor; // 人机局玩家执子（回放视角翻转依据；人人局记红）
-  final ChessColor winner; // 胜方
-  final String reason; // 胜利原因（吃将胜利！/ 绝杀！…）
+  final ChessColor? winner; // 胜方；null = 进行中的存档（未完局，可继续）
+  final String reason; // 胜利原因（吃将胜利！/ 绝杀！…）；存档局为“对局中”
   final List<int> initialPieceData; // 初始盘面快照（encodePieceSnapshot 的 360 int）
   final List<List<int>> moves; // 走子序列，每步 [起行, 起列, 终行, 终列]
 
@@ -50,6 +50,9 @@ class GameRecord {
         : '$base（${isPvP ? '' : difficultyText}）'.replaceAll('（）', '');
   }
 
+  /// 是否为进行中的存档（未终局，可从列表页继续对局）
+  bool get inProgress => winner == null;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'time': time.toIso8601String(),
@@ -57,7 +60,11 @@ class GameRecord {
     'pvp': isPvP,
     'diff': difficultyText,
     'human': humanColor == ChessColor.black ? 'black' : 'red',
-    'winner': winner == ChessColor.black ? 'black' : 'red',
+    'winner': switch (winner) {
+      null => null,
+      ChessColor.black => 'black',
+      ChessColor.red => 'red',
+    },
     'reason': reason,
     'init': initialPieceData,
     'moves': moves,
@@ -70,7 +77,11 @@ class GameRecord {
     isPvP: json['pvp'] as bool,
     difficultyText: json['diff'] as String? ?? '',
     humanColor: json['human'] == 'black' ? ChessColor.black : ChessColor.red,
-    winner: json['winner'] == 'black' ? ChessColor.black : ChessColor.red,
+    winner: switch (json['winner']) {
+      'black' => ChessColor.black,
+      'red' => ChessColor.red,
+      _ => null, // 旧记录恒有胜方；null 仅新存档局产生
+    },
     reason: json['reason'] as String? ?? '',
     initialPieceData: (json['init'] as List).cast<int>(),
     moves: (json['moves'] as List)
@@ -114,9 +125,23 @@ class GameRecordService {
     }
   }
 
-  /// 追加一局记录（插到最前 + 裁剪 + 写盘 + 通知监听者）
+  /// 写入终局记录（插到最前 + 淘汰同局旧存档位 + 裁剪 + 写盘 + 通知）；
+  /// 存档局被续战至终局时，旧存档随终局落盘一并消费，避免列表残留幽灵存档
   static Future<void> append(GameRecord record) async {
     await load();
+    _records.removeWhere((r) => r.inProgress); // 清掉进行中的存档位
+    _records.insert(0, record);
+    if (_records.length > kMaxRecords) {
+      _records.removeRange(kMaxRecords, _records.length);
+    }
+    await _persist();
+  }
+
+  /// 覆盖式保存进行中存档：全局仅保留最新一个存档位，
+  /// 再次保存即替换（旧存档不删则列表会堆叠多个半局）
+  static Future<void> saveSlot(GameRecord record) async {
+    await load();
+    _records.removeWhere((r) => r.inProgress);
     _records.insert(0, record);
     if (_records.length > kMaxRecords) {
       _records.removeRange(kMaxRecords, _records.length);

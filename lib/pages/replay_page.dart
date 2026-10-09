@@ -82,11 +82,14 @@ class _ReplayPageState extends State<ReplayPage> {
 
   @override
   Widget build(BuildContext context) {
-    final winColor = widget.record.winner == ChessColor.red
-        ? Colors.red
-        : Colors.black;
-    final winnerText =
-        '${widget.record.winner == ChessColor.red ? '红方' : '黑方'}获胜';
+    // 存档局（winner 为空）也能回放查看：展示"对局进行中"而非胜负行
+    final winner = widget.record.winner;
+    final winColor = winner == null
+        ? Colors.brown
+        : (winner == ChessColor.red ? Colors.red : Colors.black);
+    final winnerText = winner == null
+        ? '对局进行中（存档）'
+        : '${winner == ChessColor.red ? '红方' : '黑方'}获胜';
 
     return Scaffold(
       appBar: AppBar(title: const Text('对局回放')),
@@ -115,7 +118,9 @@ class _ReplayPageState extends State<ReplayPage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '$winnerText（${widget.record.reason}）',
+                  winner == null
+                      ? winnerText
+                      : '$winnerText（${widget.record.reason}）',
                   style: TextStyle(fontSize: 13, color: winColor),
                 ),
               ],

@@ -21,11 +21,14 @@ import '../widgets/eval_bar.dart';
 /// 象棋对战主页面（StatefulWidget）
 /// 承载棋盘渲染、用户交互、AI 走棋、游戏状态判定等核心 UI 逻辑
 /// 通过 [isPvP] 区分人人/人机，通过 [gameMode] 区分普通/暗棋
+/// 传入 [resumeRecord]（存档位记录）时从历史存档续战：
+/// 盘面由"初始快照 + 走子序列"重建，行方按手数奇偶还原
 class ChessGamePage extends StatefulWidget {
   final bool isPvP; // 是否为人人对战模式（false 为人机对战）
   final AIDifficulty difficulty; // 人机对战的 AI 难度
   final GameMode gameMode; // 游戏模式：普通 / 暗棋
   final ChessColor humanColor; // 人机对战玩家执子颜色（红=先手，黑=后手）
+  final GameRecord? resumeRecord; // 存档续局记录（null = 新开一局）
 
   const ChessGamePage({
     super.key,
@@ -33,6 +36,7 @@ class ChessGamePage extends StatefulWidget {
     this.difficulty = AIDifficulty.medium,
     this.gameMode = GameMode.normal,
     this.humanColor = ChessColor.red,
+    this.resumeRecord,
   });
 
   @override
@@ -63,12 +67,72 @@ class _ChessGamePageState extends State<ChessGamePage> {
   @override
   void initState() {
     super.initState();
+    SoundService.init();
+    final resume = widget.resumeRecord;
+    if (resume != null && resume.inProgress) {
+      _resumeFromRecord(resume);
+      return;
+    }
     _board = ChessBoard(mode: widget.gameMode);
     // 固化开局盘面：暗棋布局随机，回放必须从真实起点重建（重开时在
     // _resetGame 里重新捕获）
     _initialPieceData = _board.encodePieceSnapshot();
-    SoundService.init();
     _maybeTriggerAiOpening();
+  }
+
+  /// 存档续局：fromSnapshot 复原起点后逐步 makeMove 重建全程
+  /// （吃子区/翻面态/长将键历史随 makeMove 同步重建，悔棋/终局/再存档
+  /// 与正常对局无差别）；行方按剩余手数奇偶还原（红恒先手），
+  /// 落在 AI 侧时（存档窗口极端情形）补触发一手
+  void _resumeFromRecord(GameRecord record) {
+    _board = ChessBoard.fromSnapshot(
+      mode: record.mode,
+      pieceData: record.initialPieceData,
+      recentMoveData: const [-1, -1, -1, -1, -1, -1, -1, -1],
+      positionKeys: const [],
+    );
+    for (final m in record.moves) {
+      _board.makeMove(m[0], m[1], m[2], m[3]);
+    }
+    _initialPieceData = List<int>.from(record.initialPieceData);
+    _currentTurn = _board.history.length.isEven
+        ? ChessColor.red
+        : ChessColor.black;
+    if (!widget.isPvP && _currentTurn == _aiColor) {
+      Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
+    }
+  }
+
+  /// 保存本局为存档：覆盖式全局仅留最新存档位，可在历史对局页"继续"；
+  /// 存档不立即消费——中途退出后下次仍可从存档继续，续至终局时随
+  /// append 自动删除旧存档（见 GameRecordService）
+  void _saveSaveSlot() {
+    if (_isGameOver || _isAiThinking || _board.history.isEmpty) return;
+    final now = DateTime.now();
+    GameRecordService.saveSlot(
+      GameRecord(
+        id: now.microsecondsSinceEpoch.toString(),
+        time: now,
+        mode: _board.mode,
+        isPvP: widget.isPvP,
+        difficultyText: widget.isPvP ? '' : _getDifficultyText(),
+        humanColor: _humanColor,
+        winner: null,
+        // 进行中存档的胜负位置空（读档判据）
+        reason: '对局中',
+        initialPieceData: _initialPieceData,
+        moves: [
+          for (final r in _board.history)
+            [r.move.from.x, r.move.from.y, r.move.to.x, r.move.to.y],
+        ],
+      ),
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('已保存本局，可在“历史对局”中继续'),
+        duration: Duration(seconds: 2),
+      ),
+    );
   }
 
   /// 人机对战且玩家执黑（AI 执红先手）时，自动触发 AI 走开局第一步；
@@ -497,7 +561,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
-  /// 构建对战页面 UI：顶部信息栏（模式 + 当前回合）+ 棋盘绘制区
+  /// 构建对战页面 UI：顶部信息栏（模式 + 当前回合）+ 棋盘绘制区 + 底部控制栏
   @override
   Widget build(BuildContext context) {
     // 计算当前选中棋子的安全合法走法（用于绘制落子提示点）
@@ -518,51 +582,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
     // 暗棋不做评估条（evaluateBoard 暗棋近似会泄露暗子真实子力）
 
     return Scaffold(
+      // 顶栏只留标题与返回：功能按钮已全部下移底部控制栏
+      //（拇指热区更易触达，新增功能不再挤压标题区）
       appBar: AppBar(
         title: const Text('中国象棋'),
         centerTitle: true,
-        actions: [
-          // 评估条显隐开关：按需展开查看实时局面分（暗棋无此功能，不出按钮）
-          if (!_board.isDarkMode)
-            IconButton(
-              icon: Icon(
-                _showEvalBar ? Icons.visibility_off : Icons.visibility,
-                color: _showEvalBar ? Colors.brown : null,
-              ),
-              tooltip: _showEvalBar ? '隐藏评估条' : '显示评估条',
-              onPressed: () {
-                setState(() => _showEvalBar = !_showEvalBar);
-                // 顺手记住本次选择，下次进对局页即此状态（与设置页同一存储）
-                AppSettings.instance.setEvalBarDefaultOpen(_showEvalBar);
-              },
-            ),
-          // AI 日志开关：弹出搜索日志面板（仅 debug/profile 模式显示，正式版自动隐藏）
-          if (!kReleaseMode)
-            IconButton(
-              icon: const Icon(Icons.receipt_long),
-              tooltip: 'AI 日志',
-              onPressed: () => showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                builder: (context) => const AiLogSheet(),
-              ),
-            ),
-          // 重新开始按钮
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: '重新开始',
-            onPressed: _resetGame,
-          ),
-          // 悔棋按钮（无历史走法时禁用）
-          ElevatedButton.icon(
-            onPressed: _board.history.isEmpty ? null : _undo,
-            icon: const Icon(Icons.undo),
-            label: const Text('悔棋'),
-            style: ElevatedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            ),
-          ),
-        ],
       ),
 
       backgroundColor: const Color(0xFFF5E6C8),
@@ -675,6 +699,82 @@ class _ChessGamePageState extends State<ChessGamePage> {
                     },
                   ),
                 ),
+              ),
+            ),
+          ),
+
+          // 底部控制栏：原顶栏动作键整体下移（手机拇指热区更易触达）；
+          // 左侧工具图标 + 右侧悔棋主按钮，SafeArea 避开系统导航条
+          SafeArea(
+            top: false,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.brown.shade100,
+                border: Border(
+                  top: BorderSide(color: Colors.brown.shade300, width: 1),
+                ),
+              ),
+              child: Row(
+                children: [
+                  // 评估条显隐开关：按需展开查看实时局面分（暗棋无此功能，不出按钮）
+                  if (!_board.isDarkMode)
+                    IconButton(
+                      icon: Icon(
+                        _showEvalBar ? Icons.visibility_off : Icons.visibility,
+                        color: _showEvalBar ? Colors.brown : null,
+                      ),
+                      tooltip: _showEvalBar ? '隐藏评估条' : '显示评估条',
+                      onPressed: () {
+                        setState(() => _showEvalBar = !_showEvalBar);
+                        // 顺手记住本次选择，下次进对局页即此状态（与设置页同一存储）
+                        AppSettings.instance.setEvalBarDefaultOpen(
+                            _showEvalBar);
+                      },
+                    ),
+                  // AI 日志开关：弹出搜索日志面板（仅 debug/profile 模式显示，正式版自动隐藏）
+                  if (!kReleaseMode)
+                    IconButton(
+                      icon: const Icon(Icons.receipt_long),
+                      tooltip: 'AI 日志',
+                      onPressed: () =>
+                          showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            builder: (context) => const AiLogSheet(),
+                          ),
+                    ),
+                  // 存档按钮：进行中的局面写入存档位（历史对局页可继续）；
+                  // 空局/终局/AI 思考中不可存（首手前存档无意义，思考中状态不稳定）
+                  IconButton(
+                    icon: const Icon(Icons.save),
+                    tooltip: '保存本局（存档）',
+                    onPressed: (
+                        _isGameOver || _isAiThinking || _board.history.isEmpty
+                    )
+                        ? null
+                        : _saveSaveSlot,
+                  ),
+                  // 重新开始按钮
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: '重新开始',
+                    onPressed: _resetGame,
+                  ),
+                  const Spacer(),
+                  // 悔棋主按钮（无历史走法时禁用）：终局后点击即复活本局
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FilledButton.icon(
+                      onPressed: _board.history.isEmpty ? null : _undo,
+                      icon: const Icon(Icons.undo),
+                      label: const Text('悔棋'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.brown.shade700,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

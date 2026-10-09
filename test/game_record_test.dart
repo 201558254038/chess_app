@@ -1,10 +1,13 @@
 // 历史对局记录测试
-// 覆盖三层：
-// 1. GameRecord JSON 序列化往返（元信息 + 360 int 快照 + 走子序列逐字段等价）；
+// 覆盖四层：
+// 1. GameRecord JSON 序列化往返（元信息 + 360 int 快照 + 走子序列逐字段等价，
+//    含存档局 winner 为空的往返与 inProgress 判据）；
 // 2. GameRecordService 持久化：追加顺序（新→旧）、prefs 落盘可解析、
 //    容量封顶 kMaxRecords 淘汰最旧、删除/清空；
-// 3. 回放重建等价性（核心验收）：初始快照 + 逐步 makeMove 重建的终盘，
+// 3. 存档位：saveSlot 覆盖式只留最新，终局 append 自动消费存档；
+// 4. 回放重建等价性（核心验收）：初始快照 + 逐步 makeMove 重建的终盘，
 //    与原盘 encodePieceSnapshot 完全一致——普通与暗棋（含吃子/翻面）双模式。
+//    存档续局走同一重建路径，此组用例同时守护读档正确性。
 
 import 'dart:convert';
 
@@ -31,6 +34,23 @@ GameRecord _makeRecord(String id, {ChessColor winner = ChessColor.red}) =>
         [9, 2, 7, 1], // 马跳边
       ],
     );
+
+GameRecord _makeSlot(String id) => GameRecord(
+  id: id,
+  time: DateTime(2026, 10, 9, 13),
+  mode: GameMode.normal,
+  isPvP: false,
+  difficultyText: '中等',
+  humanColor: ChessColor.red,
+  winner: null,
+  // 存档局：胜负位置空
+  reason: '对局中',
+  initialPieceData: ChessBoard().encodePieceSnapshot(),
+  moves: const [
+    [7, 7, 7, 4],
+    [2, 7, 2, 4],
+  ],
+);
 
 void main() {
   setUp(() {
@@ -96,6 +116,33 @@ void main() {
       expect(GameRecordService.records, isEmpty);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('game_records'), '[]'); // 空表以 "[]" 存续
+    });
+  });
+
+  group('存档位（进行中记录）', () {
+    test('存档 winner 为空：往返等价且 inProgress 判定正确', () {
+      final back = GameRecord.fromJson(
+        jsonDecode(jsonEncode(_makeSlot('s0'))) as Map<String, dynamic>,
+      );
+      expect(back.winner, isNull);
+      expect(back.inProgress, isTrue);
+      expect(back.reason, '对局中');
+      expect(back.moves, hasLength(2));
+    });
+
+    test('saveSlot 覆盖式：全局仅保留最新一个存档', () async {
+      await GameRecordService.saveSlot(_makeSlot('s1'));
+      await GameRecordService.saveSlot(_makeSlot('s2'));
+      await GameRecordService.append(_makeRecord('done1'));
+      await GameRecordService.saveSlot(_makeSlot('s3'));
+      // s1 被 s2 覆盖；s2 被 s3 覆盖；终局记录不受存档操作影响
+      expect(GameRecordService.records.map((r) => r.id), ['s3', 'done1']);
+    });
+
+    test('终局 append 自动消费进行中的存档位', () async {
+      await GameRecordService.saveSlot(_makeSlot('s1'));
+      await GameRecordService.append(_makeRecord('fin'));
+      expect(GameRecordService.records.map((r) => r.id), ['fin']);
     });
   });
 
