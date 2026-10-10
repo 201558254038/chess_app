@@ -75,6 +75,40 @@ void main() {
       expect(back.initialPieceData, hasLength(10 * 9 * 4));
       expect(back.moves, _makeRecord('a1').moves);
     });
+
+    test('和棋局：winner 为空但 isDraw 置真，往返等价且不算存档', () {
+      final draw = GameRecord(
+        id: 'd1',
+        time: DateTime(2026, 10, 10),
+        mode: GameMode.normal,
+        isPvP: false,
+        difficultyText: '中等',
+        humanColor: ChessColor.red,
+        winner: null,
+        isDraw: true,
+        reason: '重复局面双方不变作和',
+        initialPieceData: ChessBoard().encodePieceSnapshot(),
+        moves: const [
+          [7, 7, 7, 4],
+          [2, 7, 2, 4],
+        ],
+      );
+      final json = jsonEncode(draw);
+      expect(json, contains('"draw":true'));
+      final back = GameRecord.fromJson(
+        jsonDecode(json) as Map<String, dynamic>,
+      );
+      expect(back.winner, isNull);
+      expect(back.isDraw, isTrue);
+      expect(back.inProgress, isFalse, reason: '和棋不能被当成可续战存档');
+      // 旧记录无 draw 键：默认 false，零迁移
+      final legacy = GameRecord.fromJson(
+        jsonDecode(json.replaceAll(',"draw":true', ''))
+            as Map<String, dynamic>,
+      );
+      expect(legacy.isDraw, isFalse);
+      expect(legacy.inProgress, isTrue);
+    });
   });
 
   group('GameRecordService 持久化', () {

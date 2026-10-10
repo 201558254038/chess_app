@@ -24,7 +24,8 @@ class GameRecord {
   final bool isPvP; // 人人 / 人机
   final String difficultyText; // 人机难度中文文案（人人局为空串）
   final ChessColor humanColor; // 人机局玩家执子（回放视角翻转依据；人人局记红）
-  final ChessColor? winner; // 胜方；null = 进行中的存档（未完局，可继续）
+  final ChessColor? winner; // 胜方；null = 无胜方（配合 isDraw 区分存档中/和棋）
+  final bool isDraw; // 和棋终局（重复局面裁断/60 回合无吃子等）；旧记录缺字段=false
   final String reason; // 胜利原因（吃将胜利！/ 绝杀！…）；存档局为“对局中”
   final List<int> initialPieceData; // 初始盘面快照（encodePieceSnapshot 的 360 int）
   final List<List<int>> moves; // 走子序列，每步 [起行, 起列, 终行, 终列]
@@ -37,6 +38,7 @@ class GameRecord {
     required this.difficultyText,
     required this.humanColor,
     required this.winner,
+    this.isDraw = false,
     required this.reason,
     required this.initialPieceData,
     required this.moves,
@@ -50,8 +52,9 @@ class GameRecord {
         : '$base（${isPvP ? '' : difficultyText}）'.replaceAll('（）', '');
   }
 
-  /// 是否为进行中的存档（未终局，可从列表页继续对局）
-  bool get inProgress => winner == null;
+  /// 是否为进行中的存档（未终局，可从列表页继续对局）；
+  /// 和棋局 winner 同为 null，靠 isDraw 排除，避免被当成可续战存档
+  bool get inProgress => winner == null && !isDraw;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -65,6 +68,8 @@ class GameRecord {
       ChessColor.black => 'black',
       ChessColor.red => 'red',
     },
+    // 仅和棋局写键，普通终局记录不膨胀
+    if (isDraw) 'draw': true,
     'reason': reason,
     'init': initialPieceData,
     'moves': moves,
@@ -80,8 +85,9 @@ class GameRecord {
     winner: switch (json['winner']) {
       'black' => ChessColor.black,
       'red' => ChessColor.red,
-      _ => null, // 旧记录恒有胜方；null 仅新存档局产生
+      _ => null, // 旧记录恒有胜方；null 仅存档局/和棋局产生
     },
+    isDraw: json['draw'] as bool? ?? false,
     reason: json['reason'] as String? ?? '',
     initialPieceData: (json['init'] as List).cast<int>(),
     moves: (json['moves'] as List)

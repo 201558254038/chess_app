@@ -121,6 +121,8 @@ class _HistoryPageState extends State<HistoryPage> {
     };
     final titleText = record.inProgress
         ? '进行中的存档'
+        : record.isDraw
+        ? '和棋（${record.reason}）'
         : '${record.winner == ChessColor.red ? '红方' : '黑方'}胜（${record.reason}）';
 
     return Dismissible(

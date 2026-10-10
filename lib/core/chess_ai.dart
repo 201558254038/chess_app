@@ -246,15 +246,17 @@ class ChessAI {
 
   /// 获取 AI 的最佳走法（对外主入口）
   /// [board] 当前棋盘，[aiColor] AI 方颜色，[difficulty] 难度，
-  /// [perpetualCheckLimit] 长将禁止阈值（见 kPerpetualCheckDefault，0=关闭）
+  /// [repeatLimit] 重复禁走阈值（见 kRepeatLimitDefault，0=关闭）
   static Move? getBestMove(
     ChessBoard board,
     ChessColor aiColor, {
     AIDifficulty difficulty = AIDifficulty.medium,
-    int perpetualCheckLimit = kPerpetualCheckDefault,
+    int repeatLimit = kRepeatLimitDefault,
   }) {
-    // 获取 AI 方所有安全合法走法
-    List<Move> allMoves = _getAllSafeMoves(board, aiColor);
+    // 获取 AI 方所有安全合法走法，并受重复禁走约束：
+    // 剔同形促第 limit+1 次的禁着；被掏空时返回 null，交由对局层裁断（判和/判负）
+    List<Move> allMoves = repetitionOutcome(board, aiColor, repeatLimit)
+        .playable;
     if (allMoves.isEmpty) return null;
 
     // 按难度选择搜索深度
@@ -264,7 +266,6 @@ class ChessAI {
         aiColor,
         allMoves,
         depth: 1,
-        perpetualCheckLimit: perpetualCheckLimit,
       );
     }
 
@@ -274,7 +275,6 @@ class ChessAI {
         aiColor,
         allMoves,
         depth: 2,
-        perpetualCheckLimit: perpetualCheckLimit,
       ); // 深度 2 + 静态搜索已足够聪明
     }
 
@@ -284,18 +284,17 @@ class ChessAI {
       aiColor,
       allMoves,
       depth: 3,
-      perpetualCheckLimit: perpetualCheckLimit,
     );
   }
 
   /// 按指定搜索深度获取最佳走法
   /// 遍历所有走法，用 Minimax 算法评估每个走法的分数，返回分数最高的走法
+  /// （[allMoves] 传入的已是重复禁走过滤后的可用着集，本层不再另行判禁）
   static Move? _getBestMoveWithDepth(
     ChessBoard board,
     ChessColor aiColor,
     List<Move> allMoves, {
     required int depth,
-    required int perpetualCheckLimit,
   }) {
     Move? bestMove;
     int bestScore = -9999999; // 最佳分数初始化为极小值
@@ -304,26 +303,16 @@ class ChessAI {
 
     // 记录已访问的局面，避免搜索路径内循环重复
     // （不再预置最近 8 个对局局面：那会把合法的“顿挫/回踩”误判成和棋，正是
-    //  “以前走过就不能再走”的病根；对局层面的重复改由下方长将禁止约束处理）
+    //  “以前走过就不能再走”的病根；对局层面的重复改由重复禁走规则约束处理）
     Set<int> visitedPositions = {};
     visitedPositions.add(board.computeHash());
-
-    // 长将禁止着集合：识别“重复到阈值次的将军着”，本层遍历直接跳过
-    final perpetualBans = perpetualCheckBans(
-      board,
-      aiColor,
-      allMoves,
-      perpetualCheckLimit,
-    );
 
     // 按吃子价值排序走法，提高剪枝效率
     _sortMoves(board, allMoves);
 
     for (var move in allMoves) {
-      if (perpetualBans.contains(move)) continue; // 跳过长将禁止着
       // 检查是否为"来回走"的走法（刚被对方吃的位置又走回去），加惩罚分
       final reversalPenalty = _reversalPenalty(board, move);
-      final alphaBefore = alpha; // 记录搜索该走法前的下界，用于剪枝甄别
 
       // 模拟走子
       final movingPiece = board.pieces[move.from.x][move.from.y]!;
@@ -445,9 +434,12 @@ class ChessAI {
     required int timeLimitMs,
     List<String>? logSink,
     Random? rng,
-    int perpetualCheckLimit = kPerpetualCheckDefault,
+    int repeatLimit = kRepeatLimitDefault,
   }) {
-    List<Move> allMoves = _getAllSafeMoves(board, aiColor);
+    // 重复禁走约束在根入口一次性过滤：剔除同形促成禁着；
+    // 被掏空返回 null（非“无合法走”而是“无合规可走”），交由对局层裁断判和/判负
+    List<Move> allMoves = repetitionOutcome(board, aiColor, repeatLimit)
+        .playable;
     if (allMoves.isEmpty) return null;
     if (allMoves.length == 1) return allMoves.first;
     if (maxDepth < 1) return allMoves.first;
@@ -476,7 +468,6 @@ class ChessAI {
           allMoves,
           depth,
           rng: random,
-          perpetualCheckLimit: perpetualCheckLimit,
         );
         if (scored == null) {
           // 本层超时，结果不完整，沿用上一层
@@ -514,7 +505,6 @@ class ChessAI {
     List<Move> allMoves,
     int depth, {
     Random? rng,
-    int perpetualCheckLimit = kPerpetualCheckDefault,
   }) {
     // 根节点已改为逐着独立全窗口：qsearch 的 `standPat<=alpha→return alpha`
     // fail-hard 边界回显 + 根节点 `alpha=score` 跨着抬升 + 开局 jitter 三者曾
@@ -524,17 +514,9 @@ class ChessAI {
     int beta = 9999999; // 根节点上界恒为正无穷
 
     // 记录已访问的局面，避免搜索路径内循环重复
-    // （移除最近 8 局面预置：见 getBestMove 同处说明，改由长将禁止约束对局重复）
+    // （移除最近 8 局面预置：见 getBestMove 同处说明，改由重复禁走规则约束对局重复）
     Set<int> visitedPositions = {};
     visitedPositions.add(board.computeHash());
-
-    // 长将禁止着集合：识别“重复到阈值次的将军着”，本层评分直接跳过
-    final perpetualBans = perpetualCheckBans(
-      board,
-      aiColor,
-      allMoves,
-      perpetualCheckLimit,
-    );
 
     // 按吃子价值排序走法，提高剪枝效率
     _sortMoves(board, allMoves);
@@ -549,12 +531,11 @@ class ChessAI {
 
     for (var move in allMoves) {
       if (_isTimeUp()) return null;
-      if (perpetualBans.contains(move)) continue; // 跳过长将禁止着
 
       // 检查是否为"来回走"的走法（刚被对方吃的位置又走回去），加惩罚分
       final reversalPenalty = _reversalPenalty(board, move);
-      // 本着抖动层内固定
-      final jitter = jitterOn ? rng!.nextInt(31) : 0;
+      // 本着抖动层内固定（jitterOn 已含 rng != null 判定）
+      final jitter = jitterOn ? rng.nextInt(31) : 0;
 
       // 模拟走子
       final movingPiece = board.pieces[move.from.x][move.from.y]!;
@@ -630,29 +611,38 @@ class ChessAI {
     return 0;
   }
 
-  /// 长将判负阈值默认值（约束面当前行棋方，红黑皆适用）：同一“（局面, 行方, 将军）”
-  /// 复合键在本局历史已累计出现达到 3 时，下出促成“再 +1”次的将军着即禁
-  /// （即第 4 次同形将军局面出现才禁，阈值 B）；可由设置项覆盖，0=关闭。
-  static const int kPerpetualCheckDefault = 3;
+  /// 重复禁走阈值默认值（约束面当前行棋方，红黑皆适用）：某着落定后的复合键
+  /// （局面+行方+将军状态，见 ChessBoard.perpetualKey）在本局历史已累计出现达到 3 时，
+  /// 下出促成第 4 次同形的着即禁（阈值 B）；可由设置项覆盖，0=关闭。
+  /// 由原“长将禁止”泛化而来：非将军的同形“互摆”循环同样计数禁止，
+  /// 强制双方变着，从根上杜绝长考空转拖不死对局
+  static const int kRepeatLimitDefault = 3;
 
-  /// 识别“长将禁止着”：逐一模拟候选着法，若落子后形成“对方被将军”的局面，
-  /// 且该局面复合键（见 ChessBoard.perpetualKey）在本局历史已累计出现
-  /// [limit] 次（下出此着将再促成一次同形将军循环），则该着禁止。
-  /// 约束面向“当前行棋方”，红黑皆适用；暗棋将军信息不可靠故不启用；
-  /// [limit] <= 0 表示规则关闭（设置项“允许长将”）；
-  /// 若会导致全部着法被禁（无别的可走）则返回空集，兜底保证有着可走。
-  static Set<Move> perpetualCheckBans(
+  /// 重复禁走裁断：逐着模拟计算“落定复合键”（局面哈希×4 + 对家行方位 +
+  /// 对家被将位，与 ChessBoard.makeMove 记入 _checkKeyHistory 的编码同源），
+  /// 若该键在本局历史已累计出现 [limit] 次（再走即促成第 limit+1 次同形）
+  /// 则此着禁止——不再限于将军着，非将军的同形互摆同样禁，强制变着。
+  /// 裁断口径（贴近官方待判局面“不变作和/犯方判负”精神，不识别长捉）：
+  /// - 行棋方着法被禁后尚有可走 → 继续对局（playable 即可用着法集）；
+  /// - 被掏空且禁集中含“将军位=1”的着 → 该方在循环中带将不肯变着 → 判负；
+  /// - 被掏空且禁集全为非将着 → 双方无犯不变 → 判和。
+  /// [limit] <= 0 表示规则关闭（设置项）；暗棋将军信息不可靠不启用；
+  /// 无“全禁兜底放行”——掏空结果交由对局层按上述口径裁断
+  /// （区别于旧 perpetualCheckBans：旧版全禁时随便走，和棋循环永无终点）。
+  static RepetitionOutcome repetitionOutcome(
     ChessBoard board,
     ChessColor mover,
-    List<Move> allMoves,
     int limit,
   ) {
-    if (limit <= 0) return {}; // 规则关闭：允许重复将军
-    if (board.isDarkMode) return {}; // 暗棋：暗子不透，将军信息不可靠
+    final allMoves = _getAllSafeMoves(board, mover);
+    if (limit <= 0 || board.isDarkMode) {
+      return RepetitionOutcome(playable: allMoves, hasCheckBan: false);
+    }
     final opp = mover == ChessColor.red ? ChessColor.black : ChessColor.red;
     final keys = board.checkKeyHistory;
-    final moverBit = opp == ChessColor.red ? 2 : 0;
-    final bans = <Move>{};
+    final oppBit = opp == ChessColor.red ? 2 : 0;
+    final playable = <Move>[];
+    bool hasCheckBan = false;
     for (final move in allMoves) {
       final movingPiece = board.pieces[move.from.x][move.from.y]!;
       final backup = board.pieces[move.to.x][move.to.y];
@@ -660,19 +650,48 @@ class ChessAI {
       board.pieces[move.to.x][move.to.y] = movingPiece;
       board.pieces[move.from.x][move.from.y] = null;
 
-      bool ban = false;
-      if (board.isKingInCheck(opp)) {
-        final code = board.computeHash() * 4 + moverBit + 1; // 将军位=1
-        ban = keys.where((k) => k == code).length >= limit;
-      }
+      final inCheck = board.isKingInCheck(opp);
+      final code = board.computeHash() * 4 + oppBit + (inCheck ? 1 : 0);
+      final banned = keys.where((k) => k == code).length >= limit;
 
       // 还原棋盘
       board.pieces[move.from.x][move.from.y] = movingPiece;
       board.pieces[move.to.x][move.to.y] = backup;
-      if (ban) bans.add(move);
+      if (banned) {
+        if (inCheck) hasCheckBan = true;
+      } else {
+        playable.add(move);
+      }
     }
-    if (bans.length >= allMoves.length) return {}; // 全禁兜底：不禁止
-    return bans;
+    return RepetitionOutcome(playable: playable, hasCheckBan: hasCheckBan);
+  }
+
+  /// 单着判禁探测（供 UI 过滤玩家可选着）：口径与 [repetitionOutcome] 一致
+  /// ——模拟该着落定后的复合键，历史已累计出现 [limit] 次（再走即促第
+  /// limit+1 次同形）则返回 true；[limit] <= 0 或暗棋恒不禁
+  static bool isMoveBanned(
+    ChessBoard board,
+    int fr,
+    int fc,
+    int tr,
+    int tc,
+    ChessColor mover,
+    int limit,
+  ) {
+    if (limit <= 0 || board.isDarkMode) return false;
+    final piece = board.pieces[fr][fc];
+    if (piece == null) return false;
+    final opp = mover == ChessColor.red ? ChessColor.black : ChessColor.red;
+    final oppBit = opp == ChessColor.red ? 2 : 0;
+    final backup = board.pieces[tr][tc];
+    // 模拟落子→算键→还原（不走 makeMove，不动历史栈）
+    board.pieces[tr][tc] = piece;
+    board.pieces[fr][fc] = null;
+    final inCheck = board.isKingInCheck(opp);
+    final code = board.computeHash() * 4 + oppBit + (inCheck ? 1 : 0);
+    board.pieces[fr][fc] = piece;
+    board.pieces[tr][tc] = backup;
+    return board.checkKeyHistory.where((k) => k == code).length >= limit;
   }
 
   /// 判断 (r,c) 是否为指定颜色某种棋子的初始位（用于开局发展激励）
@@ -1771,4 +1790,18 @@ class _TTEntry {
   final Move? bestMove; // 该节点的最优/截断着法（迭代加深时优先试走的 PV 提示）
 
   _TTEntry(this.depth, this.score, this.flag, [this.bestMove]);
+}
+
+/// 重复禁走裁断结果（见 [ChessAI.repetitionOutcome]）：
+/// [playable] 为剔除同形禁走后行棋方仍可走的合法着；[hasCheckBan] 标记
+/// 禁集中是否存在“落定即将军”的着——playable 耗尽时据此区分：
+/// 带将被禁不肯变着 = 犯方判负；全为非将着互摆 = 双方无犯判和
+class RepetitionOutcome {
+  final List<Move> playable;
+  final bool hasCheckBan;
+
+  const RepetitionOutcome({required this.playable, required this.hasCheckBan});
+
+  /// 行棋方全部合法着都被重复禁走规则掏空
+  bool get exhausted => playable.isEmpty;
 }

@@ -29,7 +29,7 @@ class AiSearchRequest {
   final int timeLimitMs; // 整次走棋的硬性时间预算（毫秒）
   final int seed; // 随机种子（同分走法随机选择）
   final int gamePly; // 本局真实手数（快照盘 history 仅 2 步，供开局门控还原）
-  final int perpetualCheckLimit; // 长将禁止阈值（设置项；3=第4次禁，0=关闭）
+  final int repeatLimit; // 重复禁走阈值（设置项；3=第4次禁，0=关闭）
 
   AiSearchRequest({
     required this.mode,
@@ -41,7 +41,7 @@ class AiSearchRequest {
     required this.timeLimitMs,
     required this.seed,
     required this.gamePly,
-    required this.perpetualCheckLimit,
+    required this.repeatLimit,
   });
 }
 
@@ -80,7 +80,7 @@ List<String>? _runAiSearch(AiSearchRequest req) {
     timeLimitMs: req.timeLimitMs,
     logSink: logs,
     rng: Random(req.seed),
-    perpetualCheckLimit: req.perpetualCheckLimit,
+    repeatLimit: req.repeatLimit,
   );
   // 首行为走法编码（M,起x,起y,终x,终y / M,- 表示无走法），其余为搜索日志；
   // 跨 Isolate 只传纯字符串列表，兼容安全
@@ -139,7 +139,7 @@ Future<Move?> thinkAiMove(
     timeLimitMs: timeLimitMs,
     seed: Random().nextInt(0x7FFFFFFF),
     gamePly: board.plyCount,
-    perpetualCheckLimit: AppSettings.instance.perpetualCheckLimit,
+    repeatLimit: AppSettings.instance.perpetualCheckLimit,
   );
 
   List<String>? raw;
@@ -162,7 +162,7 @@ Future<Move?> thinkAiMove(
       board,
       aiColor,
       difficulty: AIDifficulty.easy,
-      perpetualCheckLimit: AppSettings.instance.perpetualCheckLimit,
+      repeatLimit: AppSettings.instance.perpetualCheckLimit,
     );
   }
 

@@ -42,16 +42,16 @@ void main() {
     await tester.pump();
     expect(AppSettings.instance.soundOn, isTrue);
 
-    // 二期对战规则项在屏外：滚到长将规则处，途经项均渲染
+    // 二期对战规则项在屏外：滚到重复禁走规则处，途经项均渲染
     await tester.dragUntilVisible(
-      find.text('长将规则'),
+      find.text('重复禁走规则'),
       find.byType(ListView),
       const Offset(0, -120),
     );
     await tester.pump();
     expect(find.text('开局库'), findsOneWidget);
     expect(find.text('AI 思考时间'), findsOneWidget);
-    expect(find.text('长将规则'), findsOneWidget);
+    expect(find.text('重复禁走规则'), findsOneWidget);
 
     // 点「第 3 次禁止」→ 单例阈值 2；再点「第 4 次禁止」恢复默认
     await tester.tap(find.text('第 3 次禁止'));

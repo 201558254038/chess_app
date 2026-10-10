@@ -1,8 +1,10 @@
-// 长将禁止（perpetual-check ban）机制回归测试。
+// 重复禁走（原长将禁止泛化）机制回归测试。
 //
 // 被测：AI 根节点“同一（局面, 行方, 将军）复合键累计出现 >= limit 次即禁止该着”
-// 所依赖的数据基础与引擎判禁逻辑（默认阈值 B：limit=3，第 4 次出现才禁；
-// 二期设置项可覆盖：limit=2 第 3 次禁，limit=0 关闭规则）。
+// 所依赖的数据基础与引擎裁断逻辑 ChessAI.repetitionOutcome（默认阈值 B：
+// limit=3，第 4 次出现才禁；二期设置项可覆盖：limit=2 第 3 次禁，limit=0 关闭）。
+// 泛化后非将军的同形互摆同样计入禁走；行棋方被掏空时据禁集是否带将
+// 区分判负（长将犯方）/判和（双方无犯互摆）。
 //
 // 设计（对齐 tactics_test 的确定性纪律）：
 // - 用 boardFromAscii 造一个“红车沿 4/3 列反复照将、黑将在 (0,4)/(0,3) 之间
@@ -10,9 +12,8 @@
 // - 断言 ChessBoard.perpetualKey 把“行方 + 是否被将军”正确编入复合键；
 // - 断言 makeMove/undoMove 维护 _checkKeyHistory 与 _positionKeyHistory 等长、
 //   且第 4 次同形将军局面出现前，历史计数恰达阈值；
-// - 直调 ChessAI.perpetualCheckBans 验证不同 limit 的判禁分界。
-
-import 'dart:math';
+// - 直调 ChessAI.repetitionOutcome 验证不同 limit 的判禁分界、非将互摆禁、
+//   掏空裁断字段（exhausted/hasCheckBan）与 60 回合无吃子时钟。
 
 import 'package:chess_app/core/chess_ai.dart';
 import 'package:chess_app/core/chess_board.dart';
@@ -24,6 +25,11 @@ import '../tool/book_lib.dart';
 /// 统计 checkKeyHistory 中等于 [code] 的项数（判长负的计数口径与引擎一致）
 int _countKey(ChessBoard board, int code) =>
     board.checkKeyHistory.where((k) => k == code).length;
+
+/// 走法列表中是否存在指定起落的着（Move 未重写 ==，按坐标比较）
+bool _hasMoveAt(List<Move> ms, int fr, int fc, int tr, int tc) => ms.any(
+  (m) => m.from.x == fr && m.from.y == fc && m.to.x == tr && m.to.y == tc,
+);
 
 void main() {
   group('长将复合键 perpetualKey：编码行方与将军位', () {
@@ -122,7 +128,7 @@ void main() {
       expect(_countKey(board, keyA!), 3, reason: '3 轮循环后，局面 A 应在历史中精确出现 3 次');
       // 判负阈值口径：阈值 B = 第 4 次出现才禁；下出促成第 4 次前历史计数已达 3
       expect(
-        _countKey(board, keyA!) >= 3,
+        _countKey(board, keyA) >= 3,
         isTrue,
         reason: '再走一手照将车 (4,3)->(4,4) 会促成第 4 次 → 引擎据此禁止',
       );
@@ -157,7 +163,7 @@ void main() {
     });
   });
 
-  group('引擎判禁阈值 limit（设置项“长将规则”的核心层语义）', () {
+  group('引擎判禁阈值 limit（设置项“重复禁走”的核心层语义）', () {
     // 造循环盘并跑满 [rounds] 轮（每轮使将军局面 A 重现一次）
     ChessBoard loopBoard(int rounds) {
       final board = boardFromAscii([
@@ -181,58 +187,166 @@ void main() {
       return board;
     }
 
-    // 候选着：照将着（促成局面 A 再现）+ 安静着（不将军）。
-    // 必须给两个候选：若只有一着且被禁，会触发“全禁兜底返回空集”，
-    // 测不到真实判禁行为（perpetualCheckBans 仅模拟落子，不校合法性）。
-    List<Move> candidates() => [
-      Move(from: Point(4, 3), to: Point(4, 4)), // 照将 → 促成 A
-      Move(from: Point(4, 3), to: Point(4, 2)), // 安静着 → 不将军
-    ];
-
     test('跑 2 轮（A 已计 2 次）：limit=2 即禁，limit=3 未达阈不禁', () {
       final board = loopBoard(2);
-      final moves = candidates();
+      final outcome2 = ChessAI.repetitionOutcome(board, ChessColor.red, 2);
       expect(
-        ChessAI.perpetualCheckBans(
-          board,
-          ChessColor.red,
-          moves,
-          2,
-        ).contains(moves.first),
-        isTrue,
+        _hasMoveAt(outcome2.playable, 4, 3, 4, 4),
+        isFalse,
         reason: '设置“第 3 次禁止”（limit=2）：再现 A 的照将着应被禁',
       );
+      final outcome3 = ChessAI.repetitionOutcome(board, ChessColor.red, 3);
       expect(
-        ChessAI.perpetualCheckBans(
-          board,
-          ChessColor.red,
-          moves,
-          3,
-        ).contains(moves.first),
-        isFalse,
+        _hasMoveAt(outcome3.playable, 4, 3, 4, 4),
+        isTrue,
         reason: '默认“第 4 次禁止”（limit=3）：计数 2 未达阈，应放行',
       );
+      // 另有安静着可走，未掏空
+      expect(outcome2.exhausted, isFalse);
     });
 
-    test('跑 3 轮（A 已计 3 次）：默认 limit=3 终禁照将着', () {
+    test('跑 3 轮（A 已计 3 次）：默认 limit=3 终禁照将着，禁集含将→hasCheckBan', () {
       final board = loopBoard(3);
-      final moves = candidates();
-      final bans = ChessAI.perpetualCheckBans(board, ChessColor.red, moves, 3);
+      final outcome = ChessAI.repetitionOutcome(board, ChessColor.red, 3);
       expect(
-        bans.contains(moves.first),
-        isTrue,
+        _hasMoveAt(outcome.playable, 4, 3, 4, 4),
+        isFalse,
         reason: '第 4 次促成 A 的照将着应被禁（现行默认行为）',
       );
-      expect(bans.contains(moves.last), isFalse, reason: '安静着不形成将军局面，不应被禁');
+      expect(
+        _hasMoveAt(outcome.playable, 4, 3, 4, 2),
+        isTrue,
+        reason: '安静着不形成重复局面，应仍可走',
+      );
+      expect(
+        outcome.hasCheckBan,
+        isTrue,
+        reason: '禁集中含“落定即将军”的着：掏空时据此判负而非判和',
+      );
+      expect(outcome.exhausted, isFalse, reason: '尚有安静着，未掏空不终局');
     });
 
-    test('limit=0（设置“允许长将”）：任何计数下均不禁止', () {
+    test('limit=0（设置关闭规则）：任何计数下均不禁止', () {
       final board = loopBoard(3);
+      final outcome = ChessAI.repetitionOutcome(board, ChessColor.red, 0);
       expect(
-        ChessAI.perpetualCheckBans(board, ChessColor.red, candidates(), 0),
-        isEmpty,
+        _hasMoveAt(outcome.playable, 4, 3, 4, 4),
+        isTrue,
         reason: '规则关闭：重复将军着也应放行（对红黑双方对称取消）',
       );
+      expect(outcome.hasCheckBan, isFalse);
+    });
+  });
+
+  group('重复禁走泛化：非将军同形互摆同样禁，掏空裁断判和/判负', () {
+    // 互摆盘：红盘只有帅 (9,4)，在九宫内仅 (9,3) 可走（(8,4)/(9,5) 被黑车
+    // (8,5) 攻击封住）；黑将 (0,5) 在 (0,5)↔(1,5) 往返（全程无照面/将军）。
+    // 四拍循环：m1 帅(9,4)→(9,3)，m2 将(0,5)→(1,5)，
+    //           m3 帅(9,3)→(9,4)，m4 将(1,5)→(0,5)
+    // 全程无人将军——旧长将规则完全拦不住这种循环（拖不死），
+    // 泛化后第 4 次同形被禁，红帅唯一互摆着被禁 → 掏空且无将→判和
+    ChessBoard mutualBoard(int rounds) {
+      final board = boardFromAscii([
+        '.....k...',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.....r...',
+        '....K....',
+      ], ply: 40);
+      for (int round = 0; round < rounds; round++) {
+        board.makeMove(9, 4, 9, 3); // m1 红帅互摆
+        board.makeMove(0, 5, 1, 5); // m2 黑将互摆
+        board.makeMove(9, 3, 9, 4); // m3 红帅回位
+        board.makeMove(1, 5, 0, 5); // m4 黑将回位
+      }
+      return board;
+    }
+
+    test('红方走子盘前置：帅仅 (9,3) 可走（(8,4)/(9,5) 被黑车封住）', () {
+      final board = mutualBoard(0);
+      final moves = ChessAI.repetitionOutcome(
+        board,
+        ChessColor.red,
+        3,
+      ).playable;
+      expect(
+        moves.map((m) => '${m.from.x},${m.from.y}→${m.to.x},${m.to.y}'),
+        ['9,4→9,3'],
+        reason: '若此前提不成立，后续掏空用例无效',
+      );
+    });
+
+    test('跑 3 轮互摆：第 4 次同形被禁，红帅掏空且无将→判和口径', () {
+      final board = mutualBoard(3);
+      final outcome = ChessAI.repetitionOutcome(board, ChessColor.red, 3);
+      expect(
+        outcome.exhausted,
+        isTrue,
+        reason: '帅 (9,4)→(9,3) 落定键已计 3 次被禁，其余着法非法：掏空',
+      );
+      expect(
+        outcome.hasCheckBan,
+        isFalse,
+        reason: '禁集全为非将着：双方无犯不变→对局层据此判和而非判负',
+      );
+      // 旧版长将规则对这种非将循环完全不拦（泛化前的病根）
+      final off = ChessAI.repetitionOutcome(board, ChessColor.red, 0);
+      expect(
+        off.exhausted,
+        isFalse,
+        reason: 'limit=0 关闭规则时仍放行（回归护栏）',
+      );
+    });
+
+    test('黑方同步受约束：将回踩 (0,5)→(1,5) 落定键满 3 次也被禁', () {
+      // 跑 3 轮后轮到红走；红帅再走一手 (9,4)→(9,3)（makeMove 不拦，
+      // 模拟“若红肯犯规”推进到黑走）：此时黑将回踩 (1,5) 促第 4 次同形应被禁
+      final board = mutualBoard(3);
+      board.makeMove(9, 4, 9, 3);
+      final outcome = ChessAI.repetitionOutcome(board, ChessColor.black, 3);
+      expect(
+        _hasMoveAt(outcome.playable, 0, 5, 1, 5),
+        isFalse,
+        reason: '将 (0,5)→(1,5) 落定键已计 3 次：黑同样被约束',
+      );
+      expect(
+        _hasMoveAt(outcome.playable, 0, 5, 0, 4),
+        isTrue,
+        reason: '新着 (0,4) 非同形（帅在 (9,3) 不成照面），应仍可走',
+      );
+      expect(outcome.hasCheckBan, isFalse);
+    });
+  });
+
+  group('60 回合无吃子判和时钟 noCapturePlies', () {
+    test('无吃子逐手累计，吃子后归零，悔棋同步回退', () {
+      final board = ChessBoard();
+      expect(board.noCapturePlies, 0, reason: '开局空盘史：计数 0');
+      // 双方进兵（均无吃子）：4 半步
+      board.makeMove(6, 0, 5, 0); // 红兵前进
+      board.makeMove(3, 4, 4, 4); // 黑卒前进
+      board.makeMove(5, 0, 4, 0); // 红兵再进
+      board.makeMove(4, 4, 5, 4); // 黑卒过河
+      expect(board.noCapturePlies, 4);
+      // 红兵 (6,4) 前进吃掉黑卒 (5,4)：吃子后时钟归零
+      board.makeMove(6, 4, 5, 4);
+      expect(board.noCapturePlies, 0, reason: '吃子后时钟应归零');
+      expect(board.history.last.eatenPiece, isNotNull);
+      // 再走两手无吃子：重新累计
+      board.makeMove(0, 0, 1, 0); // 黑车起步
+      board.makeMove(9, 0, 8, 0); // 红车起步
+      expect(board.noCapturePlies, 2);
+      board.undoMove();
+      expect(board.noCapturePlies, 1, reason: '悔棋同步回退计数');
+    });
+
+    test('阈值常量为 60 半步', () {
+      expect(ChessBoard.kDrawNoCapturePlies, 60);
     });
   });
 }

@@ -1,7 +1,7 @@
 // 设置页（一期用户偏好 + 二期对战规则）：
 // ListenableBuilder 跟随 AppSettings 变更自动重建；
 // 所有开关/选项改完即持久化——音效/评估条即时生效，
-// 规则项（思考时间/开局库/长将）从 AI 下一手生效（每手现构造搜索请求）。
+// 规则项（思考时间/开局库/重复禁走）从 AI 下一手生效（每手现构造搜索请求）。
 // 默认选项 = 引擎现行行为，保证不点设置时与历史版本完全一致。
 
 import 'package:flutter/material.dart';
@@ -74,15 +74,17 @@ class SettingsPage extends StatelessWidget {
                     onSelect: AppSettings.instance.setAiTimeMultiplier,
                   ),
                   const Divider(height: 1),
-                  // 长将规则：内部阈值 = 历史计数上限，「第 N 次禁止」= 阈值 N-1
+                  // 重复禁走规则：内部阈值 = 历史计数上限，「第 N 次禁止」= 阈值 N-1
+                  //（字段名/存储键沿用 perpetualCheckLimit——原“长将禁止”泛化而来，只改文案）
                   _OptionRow(
                     icon: Icons.repeat,
-                    title: '长将规则',
-                    subtitle: '同一将军局面重复出现的禁止时机（对红黑双方一致）',
+                    title: '重复禁走规则',
+                    subtitle: '同一局面（含行方与将军状态）重复出现的禁止时机，'
+                        '长将与非将互摆同样禁；耗尽可走时裁断：带将判负、无将判和（红黑一致）',
                     options: const [
                       (3, '第 4 次禁止'),
                       (2, '第 3 次禁止'),
-                      (0, '允许长将'),
+                      (0, '关闭'),
                     ],
                     selected: AppSettings.instance.perpetualCheckLimit,
                     onSelect: AppSettings.instance.setPerpetualCheckLimit,
@@ -106,7 +108,7 @@ class SettingsPage extends StatelessWidget {
 }
 
 /// 一组互斥选项（横向 Chips，跟随首页难度选择风格）；
-/// 泛型 T 对应设置值类型（double 倍率 / int 长将阈值）
+/// 泛型 T 对应设置值类型（double 倍率 / int 重复禁走阈值）
 class _OptionRow<T> extends StatelessWidget {
   final IconData icon;
   final String title;

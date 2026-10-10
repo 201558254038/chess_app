@@ -213,6 +213,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
   /// 检查游戏是否结束并弹出胜负对话框
   /// 判定顺序：将/帅被吃 → 暗棋自曝判定 → 将帅照面 → 绝杀/困毙
+  /// → 重复禁走裁断（掏空判负/判和）→ 60 半步无吃子判和
   void _checkGameOver() {
     // 残局走真实终局判定（不写对局记录、走专属结算弹窗）
     if (_isEndgame) {
@@ -256,6 +257,33 @@ class _ChessGamePageState extends State<ChessGamePage> {
           ? ChessColor.black
           : ChessColor.red;
       _showWinnerDialog(winner, reason: "绝杀！无路可走！");
+      return;
+    }
+
+    // 4. 重复禁走裁断：行棋方全部着法被同形禁走掏空（被禁走掏空即判，
+    // 无兜底放行）——禁集含“落定即将军”着即长将犯方判负，
+    // 全为非将着则双方无犯不变作和
+    final oc = ChessAI.repetitionOutcome(
+      _board,
+      _currentTurn,
+      AppSettings.instance.perpetualCheckLimit,
+    );
+    if (oc.exhausted) {
+      if (oc.hasCheckBan) {
+        final loser = _currentTurn == ChessColor.red ? '红方' : '黑方';
+        _showWinnerDialog(
+          _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red,
+          reason: '长将禁走不变，$loser判负！',
+        );
+      } else {
+        _showDrawDialog(reason: '重复局面双方不变作和');
+      }
+      return;
+    }
+
+    // 5. 60 半步无吃子保险丝：僵持死局强制判和
+    if (_board.noCapturePlies >= ChessBoard.kDrawNoCapturePlies) {
+      _showDrawDialog(reason: '连续 60 步无吃子，判和');
     }
   }
 
@@ -361,6 +389,175 @@ class _ChessGamePageState extends State<ChessGamePage> {
         ],
       ),
     );
+  }
+
+  /// 弹出和棋结算对话框：无胜方，同样写历史记录（isDraw）并提供“再来一局”；
+  /// 右上角×仅关窗回棋盘（终局态保留，可悔棋复活），与胜负结算窗同构
+  void _showDrawDialog({required String reason}) {
+    _isGameOver = true;
+    _saveGameRecord(null, reason, isDraw: true); // 和棋终局写入历史记录
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Stack(
+          alignment: Alignment.center,
+          children: [
+            const Text('游戏结束'),
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                icon: const Icon(Icons.close, size: 22),
+                tooltip: '关闭（回到棋盘，可悔棋复活）',
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '和棋！',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: Colors.brown.shade800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              reason,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
+            ),
+          ],
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              _resetGame();
+            },
+            child: const Text('再来一局'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // =========================================================================
+  // 认输 / 求和
+  // =========================================================================
+
+  /// 人机求和接受阈值：AI 视角评估分 ≤ 此值即接受（分差不大说明赢不动，
+  /// 宁可吃子占优也将不死则放和；被落后时更乐意接受，故只设上限不设下限）
+  static const int kDrawAcceptEvalGap = 100;
+
+  /// 认输：确认后走子方投子直接判负——人机局为玩家侧、人人局为当前行棋方，
+  /// 复用胜负结算窗写历史记录；残局口径：认输=挑战失败，不写对局记录
+  Future<void> _resign() async {
+    if (_isGameOver) return;
+    final loser = _isEndgame
+        ? _egPlayerColor
+        : (widget.isPvP ? _currentTurn : _humanColor);
+    final loserName = loser == ChessColor.red ? '红方' : '黑方';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('认输'),
+        content: Text(
+          _isEndgame
+              ? '确定认输？认输即挑战失败（不记通关）。'
+              : '确定$loserName投子认输？认输后本局直接判负。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('继续对局'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('认输'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _isGameOver) return;
+    if (_isEndgame) {
+      _isGameOver = true;
+      _showEndgameResult(win: false, note: '认输——挑战失败');
+      return;
+    }
+    _showWinnerDialog(
+      loser == ChessColor.red ? ChessColor.black : ChessColor.red,
+      reason: '$loserName认输（投子判负）！',
+    );
+  }
+
+  /// 求和：人人局弹窗由对方（当前行棋方）定夺，同意即和；
+  /// 人机局与残局偏离后按评估分差裁断——AI 占优不超过 kDrawAcceptEvalGap
+  /// 则接受，否则拒绝且可反复求和（局面变化后分差可能收窄）；
+  /// 暗棋不提供求和按钮（评估分泄露暗子真实子力，无法公开裁断）；
+  /// 残局口径：和棋=未通关，不写对局记录
+  Future<void> _offerDraw() async {
+    if (_isGameOver || _board.isDarkMode) return;
+    if (widget.isPvP && !_isEndgame) {
+      final answer = _currentTurn == ChessColor.red ? '黑方' : '红方';
+      final agreed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('求和'),
+          content: Text('对方提议和棋，$answer是否同意？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('拒绝，继续对局'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('同意和棋'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (agreed == true && !_isGameOver) {
+        _showDrawDialog(reason: '双方同意和棋');
+      } else if (agreed == false) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$answer拒绝和棋，对局继续'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
+    // 人机/残局偏离：玩家提议，AI 按局面分差裁断（AI 视角：大优才拒和）
+    final aiScore = ChessAI.evaluateBoard(
+      _board,
+      _aiColor,
+      mover: _currentTurn,
+    );
+    if (aiScore <= kDrawAcceptEvalGap) {
+      if (_isEndgame) {
+        _isGameOver = true;
+        _showEndgameResult(win: false, note: 'AI 接受求和，本局未通关');
+      } else {
+        _showDrawDialog(reason: 'AI 接受求和');
+      }
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('AI 占优，拒绝和棋（可稍后再求）'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   // =========================================================================
@@ -485,19 +682,48 @@ class _ChessGamePageState extends State<ChessGamePage> {
     });
   }
 
-  /// 残局真实终局判定（偏离正解进入 AI 对局后）：任一方被将死/困毙即结算
-  /// 轮到走棋的一方(_currentTurn)无着即判负；玩家被判负为挑战失败，否则通关
+  /// 残局真实终局判定（偏离正解进入 AI 对局后）：任一方被将死/困毙即结算，
+  /// 其后接重复裁断与 60 回合时钟（口径同常规局，但和棋=未通关不写记录）；
+  /// 正解线内不裁断（棋谱短线不循环）
   void _checkEndgameOver() {
     if (_isGameOver) return;
     if (_board.isCheckmated(_currentTurn)) {
       _isGameOver = true;
       _showEndgameResult(win: _currentTurn != _egPlayerColor);
+      return;
+    }
+    if (!_egOffBook) return;
+    // 重复禁走裁断：掏空且禁集含将→犯方判负（玩家被判负即挑战失败）；
+    // 全为非将着→不变作和，本局未通关
+    final oc = ChessAI.repetitionOutcome(
+      _board,
+      _currentTurn,
+      AppSettings.instance.perpetualCheckLimit,
+    );
+    if (oc.exhausted) {
+      _isGameOver = true;
+      if (oc.hasCheckBan) {
+        final loserName = _currentTurn == ChessColor.red ? '红方' : '黑方';
+        _showEndgameResult(
+          win: _currentTurn != _egPlayerColor,
+          note: '长将禁走不变，$loserName判负！',
+        );
+      } else {
+        _showEndgameResult(win: false, note: '重复局面双方不变作和，本局未通关');
+      }
+      return;
+    }
+    if (_board.noCapturePlies >= ChessBoard.kDrawNoCapturePlies) {
+      _isGameOver = true;
+      _showEndgameResult(win: false, note: '连续 60 步无吃子判和，本局未通关');
     }
   }
 
-  /// 残局结算弹窗：[win] 为真记录通关进度并给“下一题”；为假仅给“重玩本题”
+  /// 残局结算弹窗：[win] 为真记录通关进度并给“下一题”；为假仅给“重玩本题”；
+  /// [note] 为裁断类结算（和棋/认输/长将判负）的原因副标题，替代默认反杀文案；
+  /// 和棋与认输均不记通关（win=false 路径天然不写 markCleared）
   /// 通关进度与“下一题”均限定在本分类（widget.endgameCollectionId）内
-  Future<void> _showEndgameResult({required bool win}) async {
+  Future<void> _showEndgameResult({required bool win, String? note}) async {
     final puzzle = widget.endgame!;
     final cid = widget.endgameCollectionId;
     final svc = EndgameService.instance;
@@ -512,7 +738,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
         title: Stack(
           alignment: Alignment.center,
           children: [
-            Text(win ? '通关！' : '挑战失败'),
+            Text(win ? '通关！' : (note == null ? '挑战失败' : '终局裁断')),
             Align(
               alignment: Alignment.centerRight,
               child: IconButton(
@@ -533,9 +759,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
             ),
             const SizedBox(height: 6),
             Text(
-              win
-                  ? '本集已通关 ${svc.clearedIn(cid)} / ${svc.totalIn(cid)}'
-                  : '偏离正解后被反杀，回看正解再战～',
+              note ??
+                  (win
+                      ? '本集已通关 ${svc.clearedIn(cid)} / ${svc.totalIn(cid)}'
+                      : '偏离正解后被反杀，回看正解再战～'),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
             ),
@@ -725,6 +952,26 @@ class _ChessGamePageState extends State<ChessGamePage> {
       ? piece.getEffectiveColor(_board.mode, row)
       : piece.color;
 
+  /// 重复禁走是否约束本页玩家选着：暗棋豁免（将军信息不可靠）、
+  /// 设置 limit=0 关闭、残局正解线内以棋谱为准不过滤（偏离后 AI 接管即生效）
+  bool get _repeatFilterOn =>
+      !_board.isDarkMode &&
+      AppSettings.instance.perpetualCheckLimit > 0 &&
+      !(_isEndgame && !_egOffBook);
+
+  /// (fr,fc)→(tr,tc) 是否为行棋方被重复禁走的促着（AI 与人类同受约束）
+  bool _isBannedTap(int fr, int fc, int tr, int tc) =>
+      _repeatFilterOn &&
+      ChessAI.isMoveBanned(
+        _board,
+        fr,
+        fc,
+        tr,
+        tc,
+        _currentTurn,
+        AppSettings.instance.perpetualCheckLimit,
+      );
+
   /// 统一的棋盘单击处理（普通/暗棋 × 人人/人机 共用一套交互）
   /// 流程：未选中 → 选中己方棋子；已选中 → 点自身取消 / 点合法目标走子 /
   /// 点己方其他棋子切换选中 / 其余（空点、不可达敌子）取消选中
@@ -783,6 +1030,17 @@ class _ChessGamePageState extends State<ChessGamePage> {
       if (_board
           .getSafeLegalMoves(fromRow, fromCol)
           .contains(Point<int>(row, col))) {
+        // 重复禁走：合法但促超限同形的着对玩家同样禁走（提示后不代走）
+        if (_isBannedTap(fromRow, fromCol, row, col)) {
+          _selectedPoint = null;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('重复同形已被规则禁止，请变着'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+          return;
+        }
         _board.makeMove(fromRow, fromCol, row, col);
         _selectedPoint = null;
         _hintMove = null; // 落子即消化支招，高亮不再适用新局面
@@ -865,8 +1123,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 将本局写入历史记录：走子序列取自 history（已是含悔棋后的真实路径），
-  /// 起点用开局瞬间固化的快照，回放时逐步 makeMove 即可确定性重现全程
-  void _saveGameRecord(ChessColor winner, String reason) {
+  /// 起点用开局瞬间固化的快照，回放时逐步 makeMove 即可确定性重现全程。
+  /// 和棋终局传 [winner]=null 且 [isDraw]=true（区分于存档局的 winner=null）
+  void _saveGameRecord(ChessColor? winner, String reason, {bool isDraw = false}) {
     final now = DateTime.now();
     GameRecordService.append(
       GameRecord(
@@ -877,6 +1136,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
         difficultyText: widget.isPvP ? '' : _getDifficultyText(),
         humanColor: _humanColor,
         winner: winner,
+        isDraw: isDraw,
         reason: reason,
         initialPieceData: _initialPieceData,
         moves: [
@@ -1012,10 +1272,19 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 构建对战页面 UI：顶部信息栏（模式 + 当前回合）+ 棋盘绘制区 + 底部控制栏
   @override
   Widget build(BuildContext context) {
-    // 计算当前选中棋子的安全合法走法（用于绘制落子提示点）
-    final List<Point<int>> legalMoves = _selectedPoint != null
+    // 计算当前选中棋子的安全合法走法（用于绘制落子提示点）；
+    // 重复禁走的促着不再提示（玩家与 AI 同受约束，见 _isBannedTap）
+    List<Point<int>> legalMoves = _selectedPoint != null
         ? _board.getSafeLegalMoves(_selectedPoint!.x, _selectedPoint!.y)
-        : [];
+        : <Point<int>>[];
+    if (_selectedPoint != null && _repeatFilterOn) {
+      legalMoves = legalMoves
+          .where(
+            (p) =>
+                !_isBannedTap(_selectedPoint!.x, _selectedPoint!.y, p.x, p.y),
+          )
+          .toList();
+    }
 
     // 根据模式与难度生成顶部标题文案
     final String modeTitle = _isEndgame
@@ -1250,6 +1519,37 @@ class _ChessGamePageState extends State<ChessGamePage> {
                                 ? null
                                 : _saveSaveSlot,
                           ),
+                          // 求和/认输：终局、AI 思考中禁用；暗棋不出求和按钮
+                          //（评估分泄露暗子信息）；残局仅偏离正解（AI 接管）后可用，
+                          // 对手应着在途窗口同样禁用
+                          if ((!_isEndgame || _egOffBook) && !_board.isDarkMode)
+                            IconButton(
+                              icon: const Icon(
+                                Icons.handshake,
+                                color: Colors.brown,
+                              ),
+                              tooltip: '求和',
+                              onPressed:
+                              (_isGameOver ||
+                                  _isAiThinking ||
+                                  (_isEndgame && _egAwaitReply))
+                                  ? null
+                                  : _offerDraw,
+                            ),
+                          if (!_isEndgame || _egOffBook)
+                            IconButton(
+                              icon: const Icon(
+                                Icons.flag,
+                                color: Colors.redAccent,
+                              ),
+                              tooltip: '认输（投子判负）',
+                              onPressed:
+                              (_isGameOver ||
+                                  _isAiThinking ||
+                                  (_isEndgame && _egAwaitReply))
+                                  ? null
+                                  : _resign,
+                            ),
                           // 重新开始按钮
                           IconButton(
                             icon: const Icon(Icons.refresh),
