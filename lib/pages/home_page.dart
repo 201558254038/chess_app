@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/chess_ai.dart'; // AIDifficulty
 import '../core/chess_model.dart';
+import 'endgame_page.dart';
 import 'game_page.dart';
 import 'history_page.dart';
 import 'settings_page.dart';
@@ -208,8 +209,14 @@ class GameModePage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF5E6C8),
-      body: Center(
-        child: Column(
+      body: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: ConstrainedBox(
+            // 内容不高于视口时等高撑开以保持居中；超出（小屏/多一个入口）则自然滑动
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
@@ -303,6 +310,31 @@ class GameModePage extends StatelessWidget {
               label: const Text('暗棋人机', style: TextStyle(fontSize: 20)),
               onPressed: () => _showDarkAIDifficultyDialog(context),
             ),
+            const SizedBox(height: 24),
+
+            // 残局挑战入口（按正解线逐步通关的经典杀局题集）
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 36,
+                  vertical: 16,
+                ),
+                backgroundColor: Colors.teal.shade700,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.extension, size: 28),
+              label: const Text('残局挑战', style: TextStyle(fontSize: 20)),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const EndgamePage(),
+                  ),
+                );
+              },
+            ),
             const SizedBox(height: 36),
 
             // 历史对局与设置入口（底部文字按钮行）
@@ -340,6 +372,8 @@ class GameModePage extends StatelessWidget {
               ],
             ),
           ],
+            ),
+          ),
         ),
       ),
     );

@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 
 import 'pages/home_page.dart';
+import 'services/endgame_service.dart';
 import 'services/opening_book_service.dart';
 import 'services/settings_service.dart';
 
@@ -16,6 +17,8 @@ Future<void> main() async {
   // 开局库异步加载（不阻塞首帧）：AI 首着最早也在数百毫秒之后，
   // 万一未就绪仅退化为一次普通搜索，无正确性影响
   OpeningBookService.load();
+  // 残局题集异步加载（不阻塞首帧）：首页残局入口就绪前保持置灰，点入时若未就绪则不响应
+  EndgameService.load();
   runApp(const XiangqiApp());
 }
 
