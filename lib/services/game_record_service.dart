@@ -167,6 +167,15 @@ class GameRecordService {
     await _persist();
   }
 
+  /// 备份还原后重读历史记录：清内存缓存与加载句柄后重新读盘，
+  /// 并 bump 版本号驱动列表页刷新（卸载重装丢数据后可由此恢复）
+  static Future<void> reloadFromDisk() async {
+    _records.clear();
+    _loading = null;
+    await load();
+    _version.value++;
+  }
+
   /// 测试专用：复位进程级静态态（配合 setMockInitialValues 用，
   /// 避免用例间缓存串台；正式代码不调用）
   @visibleForTesting

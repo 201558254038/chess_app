@@ -176,6 +176,14 @@ class EndgameService extends ChangeNotifier {
     }
   }
 
+  /// 备份还原后重读通关进度：内存集合整体替换为新盘面并通知 UI 刷新
+  /// （与 _loadProgress 同一路径，仅多了清空旧集——卸载重装丢数据后可由此恢复）
+  static Future<void> reloadProgress() async {
+    instance._cleared.clear();
+    await instance._loadProgress();
+    instance.notifyListeners();
+  }
+
   /// 测试复位：清空题集与内存进度（不影响已持久化数据）
   @visibleForTesting
   static void resetForTest() {

@@ -1,11 +1,13 @@
-// 设置页（一期用户偏好 + 二期对战规则）：
+// 设置页（一期用户偏好 + 二期对战规则 + 存档备份）：
 // ListenableBuilder 跟随 AppSettings 变更自动重建；
 // 所有开关/选项改完即持久化——音效/评估条即时生效，
 // 规则项（思考时间/开局库/重复禁走）从 AI 下一手生效（每手现构造搜索请求）。
 // 默认选项 = 引擎现行行为，保证不点设置时与历史版本完全一致。
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../services/backup_service.dart';
 import '../services/settings_service.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -92,6 +94,54 @@ class SettingsPage extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            // 存档备份（剪贴板往返）：覆盖安装本就保数据，此卡片专为
+            // 卸载重装/换设备场景兼容——先导出存好，装完导入即恢复
+            Card(
+              color: Colors.brown.shade50,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.settings_backup_restore,
+                          size: 28,
+                          color: Colors.brown.shade700,
+                        ),
+                        const SizedBox(width: 16),
+                        const Text('存档备份', style: TextStyle(fontSize: 16)),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      '打包残局通关进度、历史对局与设置为一段文本。' +
+                          '同签名覆盖安装不会丢数据；卸载重装/换设备前请先导出，' +
+                          '存进备忘录后在新环境导入即恢复',
+                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.save_alt, size: 18),
+                          label: const Text('导出到剪贴板'),
+                          onPressed: () => _exportBackup(context),
+                        ),
+                        const SizedBox(width: 12),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.content_paste, size: 18),
+                          label: const Text('从剪贴板导入'),
+                          onPressed: () => _importBackup(context),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -101,6 +151,46 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// 导出全部存档数据到剪贴板（成功/失败均 SnackBar 反馈）
+  Future<void> _exportBackup(BuildContext context) async {
+    final text = await BackupService.exportAll();
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    if (text == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('备份不可用（存储未就绪）')),
+      );
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已导出到剪贴板，请粘贴到备忘录保存')),
+    );
+  }
+
+  /// 从剪贴板导入备份：非法文本零写盘，成功后各服务即时刷新无需重启
+  Future<void> _importBackup(BuildContext context) async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    final n = clip?.text == null
+        ? -1
+        : await BackupService.importAll(clip!.text!);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          n < 0
+              ? '导入失败：剪贴板中不是本应用的备份文本'
+              : '恢复完成（$n 项），进度/历史/设置已更新',
         ),
       ),
     );
