@@ -127,7 +127,7 @@ void main() {
   });
 
   group('资产全量重放回归', () {
-    test('各题集每题正解主变合法且终局将死续着方', () {
+    test('各题集每题正解主变合法且终局将死续着方（和局题仅查合法性）', () {
       final dir = Directory('assets/endgames');
       expect(dir.existsSync(), isTrue, reason: '请先运行产谱脚本');
       final files = dir
@@ -151,7 +151,7 @@ void main() {
           final line = p.mainLine;
           expect(p.solution, isNotEmpty, reason: '${p.title} 正解树为空');
           expect(
-            line.length.isOdd,
+            line.length.isOdd || p.drawPuzzle,
             isTrue,
             reason: '${p.title} 主变长度应为奇（末着由先行方走出）',
           );
@@ -178,6 +178,9 @@ void main() {
             );
             board.makeMove(mv.from.x, mv.from.y, mv.to.x, mv.to.y);
           }
+          // 和局题（正和/妙和排局）谱末着不必成杀，走完即达成和局通关；
+          // 全分支合法性由 endgame_draw_test 全树重放兼顾，此处主变校验行方与着法
+          if (p.drawPuzzle) continue;
           final loser = starterRed ? ChessColor.black : ChessColor.red;
           expect(
             board.isCheckmated(loser),

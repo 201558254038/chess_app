@@ -601,7 +601,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
       }
       if (hit != null) {
         final player = hit; // 非空拷贝：setState 闭包捕获不参与流类型提升
-        // 对手应着取命中节点首子（主变）；无子即本着为杀着（校验期保证叶处将死）
+        // 对手应着取命中节点首子（主变）；无子即本着为终局叶——胜题为杀着、
+        // 和题为谱末着（均即时通关）
         final opp = player.children.isEmpty ? null : player.children.first;
         setState(() {
           _board.makeMove(fr, fc, row, col); // 玩家正解着
@@ -609,7 +610,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
           _hintMove = null;
           _egSteps.add((options: _egOptions, player: player, opp: opp));
           if (opp == null) {
-            // 叶节点杀着落地 → 即时通关
+            // 叶节点终着（胜题杀着/和题谱末着）落地 → 即时通关
             _isGameOver = true;
             _egOptions = const [];
           } else {
@@ -668,7 +669,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 对手棋谱应着的分帧提交：等玩家那着 _ArcMover 飞完（约 450ms）后另起
-  /// setState，应着自然获得自己的飞行动画；悔棋/重开递增代数作废在途应着
+  /// setState，应着自然获得自己的飞行动画；悔棋/重开递增代数作废在途应着。
+  /// 应着自身为叶（无子）仅可能出现在和局题（谱末着由对手走出），落地即通关
   void _applyEndgameReply(EndgameNode opp) {
     final gen = ++_egReplyGen;
     final mv = iccsToMove(opp.move);
@@ -677,8 +679,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
       setState(() {
         _board.makeMove(mv.from.x, mv.from.y, mv.to.x, mv.to.y);
         _egAwaitReply = false;
+        if (opp.children.isEmpty) {
+          _isGameOver = true;
+          _egOptions = const [];
+        }
       });
       _playEndgameMoveSound();
+      if (opp.children.isEmpty) _showEndgameResult(win: true);
     });
   }
 
@@ -719,9 +726,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
-  /// 残局结算弹窗：[win] 为真记录通关进度并给“下一题”；为假仅给“重玩本题”；
+  /// 残局结算弹窗：[win] 为真记录通关进度并给“下一题”（和局题走完亦走此路径，
+  /// 标题改「妙和达成」）；为假仅给“重玩本题”；
   /// [note] 为裁断类结算（和棋/认输/长将判负）的原因副标题，替代默认反杀文案；
-  /// 和棋与认输均不记通关（win=false 路径天然不写 markCleared）
+  /// 裁断和棋与认输均不记通关（win=false 路径天然不写 markCleared）
   /// 通关进度与“下一题”均限定在本分类（widget.endgameCollectionId）内
   Future<void> _showEndgameResult({required bool win, String? note}) async {
     final puzzle = widget.endgame!;
@@ -738,7 +746,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
         title: Stack(
           alignment: Alignment.center,
           children: [
-            Text(win ? '通关！' : (note == null ? '挑战失败' : '终局裁断')),
+            Text(
+              win
+                  ? (puzzle.drawPuzzle ? '妙和达成 · 通关！' : '通关！')
+                  : (note == null ? '挑战失败' : '终局裁断'),
+            ),
             Align(
               alignment: Alignment.centerRight,
               child: IconButton(

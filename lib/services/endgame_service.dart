@@ -61,6 +61,12 @@ const List<EndgameCategory> kEndgameCategories = [
     title: '排局荟萃',
     subtitle: '杂家排局与中局妙手选辑',
   ),
+  EndgameCategory(
+    id: 'xjh',
+    asset: 'assets/endgames/xjh.json',
+    title: '象局汇存',
+    subtitle: '古典和局排局 · 走完即达成和局',
+  ),
 ];
 
 class EndgameService extends ChangeNotifier {

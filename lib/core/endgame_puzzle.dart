@@ -64,9 +64,10 @@ class EndgameNode {
   String toString() => 'EndgameNode($move, ${children.length} vars)';
 }
 
-/// 单道残局题：先行方（红或黑）取胜的连将杀/困毙排局。
+/// 单道残局题：先行方（红或黑）取胜的连将杀/困毙排局，或走完即达成理论和局的
+/// 和局题（[drawPuzzle]=true，谱名带和字注记，终着不必成杀）。
 /// [solution] 为正解变着树顶层节点（先行方的第一着备选取），其下双方逐层交替，
-/// 任一路径的终局节点着法由先行方或其后续走出、使对方被绝杀/困毙。
+/// 胜题任一路径的终局节点着法使对方被绝杀/困毙；和题终局节点仅为谱末着。
 /// 老版平铺线 JSON（solution 为纯 String 数组）自动展链兼容。
 class EndgamePuzzle {
   final String id; // 题目标识（集内唯一，用于进度持久化）
@@ -74,6 +75,7 @@ class EndgamePuzzle {
   final String source; // 出处（如 "适情雅趣"）
   final String fen; // 题面 FEN（与 boardFromFen 同源，含末段行方）
   final bool redTurn; // 先行方是否红方（false = 黑先，玩家执黑）
+  final bool drawPuzzle; // 和局题：走完棋谱终着即达成理论和局通关（旧资产无 result 键默认胜题）
   final List<EndgameNode> solution; // 正解变着树（顶层 = 先行方首着选项）
 
   const EndgamePuzzle({
@@ -82,6 +84,7 @@ class EndgamePuzzle {
     required this.source,
     required this.fen,
     required this.redTurn,
+    this.drawPuzzle = false,
     required this.solution,
   });
 
@@ -91,6 +94,7 @@ class EndgamePuzzle {
     source: (j['source'] as String?) ?? '',
     fen: j['fen'] as String,
     redTurn: (j['turn'] as String?)?.toLowerCase() != 'b',
+    drawPuzzle: j['result'] == 'draw',
     solution: _parseSolution(j['solution'] as List? ?? const []),
   );
 
@@ -100,6 +104,7 @@ class EndgamePuzzle {
     'source': source,
     'fen': fen,
     'turn': redTurn ? 'w' : 'b',
+    if (drawPuzzle) 'result': 'draw',
     'solution': [for (final n in solution) n.toJson()],
   };
 

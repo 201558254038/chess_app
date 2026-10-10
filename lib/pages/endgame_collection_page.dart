@@ -111,7 +111,11 @@ class EndgameCollectionPage extends StatelessWidget {
                           color: done ? Colors.green : Colors.brown.shade400,
                         ),
                         title: Text(p.title),
-                        subtitle: Text('主变共 ${p.mainLine.length} 着'),
+                        // 和局题（谱名带和字注记）：走完棋谱终着即达成和局通关
+                        subtitle: Text(
+                          '主变共 ${p.mainLine.length} 着'
+                          '${p.drawPuzzle ? ' · 和局题（走完即通关）' : ''}',
+                        ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _start(context, p),
                       );
