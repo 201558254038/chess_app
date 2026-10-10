@@ -51,3 +51,4 @@ app.*.map.json
 tool/.book_cache/
 tool/gen_book.log
 tool/pgns/
+/tool/.qp_cache/

@@ -85,6 +85,7 @@ class EndgamePage extends StatelessWidget {
                       return ListTile(
                         enabled: ready,
                         leading: CircleAvatar(
+                          radius: 26, // 加大容器：容纳「已通关/总数」长数字单行显示
                           backgroundColor: ready
                               ? Colors.brown.shade700
                               : Colors.grey.shade400,
@@ -93,11 +94,20 @@ class EndgamePage extends StatelessWidget {
                                   Icons.done_all,
                                   color: Colors.white,
                                 )
-                              : Text(
-                                  '$cleared/$total',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
+                              : Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  // FittedBox 缩字号不折行：题数再涨（如四位/五位）也恒单行
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      '$cleared/$total',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                      ),
+                                    ),
                                   ),
                                 ),
                         ),

@@ -67,6 +67,12 @@ const List<EndgameCategory> kEndgameCategories = [
     title: '象局汇存',
     subtitle: '古典和局排局 · 走完即达成和局',
   ),
+  EndgameCategory(
+    id: 'qp',
+    asset: 'assets/endgames/qp.json',
+    title: '精妙杀局',
+    subtitle: '绝对精妙杀局 4000 局 · 四步内强制杀选辑',
+  ),
 ];
 
 class EndgameService extends ChangeNotifier {
