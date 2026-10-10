@@ -1,7 +1,7 @@
 // 残局玩法测试：
 // 1. 编解码纯函数（格名/ICCS/FEN 换算，钉死与 tool/book_lib.dart 同源语义）；
 // 2. boardFromFen 与 boardToFen 往返一致（运行期解码器不漂移于产谱编码器）；
-// 3. 提交资产全量重放：每道题正解线逐着合法（不送将/照面）且终局将死续着方——
+// 3. 提交资产全量重放：每道题正解主变逐着合法（不送将/照面）且终局将死续着方——
 //    这是 assets/endgames/yasiyuanqu.json 的回归护栏，改动题集或规则一旦破坏即亮红。
 import 'dart:convert';
 import 'dart:io';
@@ -90,53 +90,101 @@ void main() {
   });
 
   group('题目数据模型', () {
-    test('EndgamePuzzle JSON 往返保真', () {
+    test('EndgamePuzzle JSON 往返保真（变着树含多分支）', () {
       final p = EndgamePuzzle(
         id: '005',
         title: '015目视横流',
         source: '适情雅趣',
         fen: '4k4/9/9/9/9/9/9/9/9/4K4 w',
         redTurn: true,
-        solution: const ['h7e7', 'c5e7', 'd8e8'],
+        solution: const [
+          EndgameNode('h7e7', [
+            EndgameNode('c5e7', [
+              EndgameNode('d8e8'),
+              EndgameNode('d8e7'), // 对手备选防守（实战应着取首子主变）
+            ]),
+          ]),
+          EndgameNode('h7e8', [EndgameNode('d8e8')]), // 玩家第二路正解
+        ],
       );
       final r = EndgamePuzzle.fromJson(p.toJson());
       expect(r.id, p.id);
       expect(r.title, p.title);
       expect(r.redTurn, isTrue);
-      expect(r.solution, p.solution);
+      expect(r.solution, p.solution); // EndgameNode 逐层深度相等
+      expect(r.mainLine, const ['h7e7', 'c5e7', 'd8e8']); // 主变展平沿各层首子
+    });
+
+    test('老版平铺线 JSON 自动展成单链树', () {
+      final p = EndgamePuzzle.fromJson({
+        'id': '001',
+        'fen': '4k4/9/9/9/9/9/9/9/9/4K4 w',
+        'solution': const ['c8e7', 'e9e8', 'h7e7'],
+      });
+      expect(p.solution.length, 1);
+      expect(p.mainLine, const ['c8e7', 'e9e8', 'h7e7']);
     });
   });
 
   group('资产全量重放回归', () {
-    test('yasiyuanqu.json 每题正解线合法且终局将死', () {
-      final file = File('assets/endgames/yasiyuanqu.json');
-      expect(file.existsSync(), isTrue, reason: '请先运行 dart run tool/gen_endgame.dart');
-      final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      final col = EndgameCollection.fromJson(json);
-      expect(col.count, greaterThan(0));
-      expect(col.count, (json['puzzles'] as List).length);
+    test('各题集每题正解主变合法且终局将死续着方', () {
+      final dir = Directory('assets/endgames');
+      expect(dir.existsSync(), isTrue, reason: '请先运行产谱脚本');
+      final files = dir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.json'))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      expect(files, isNotEmpty);
 
-      for (final p in col.puzzles) {
-        final board = boardFromFen(p.fen);
-        final starterRed = redTurnOfFen(p.fen);
-        expect(p.solution, isNotEmpty, reason: '${p.title} 正解线为空');
-        expect(p.solution.length.isOdd, isTrue, reason: '${p.title} 正解线长度应为奇');
+      for (final file in files) {
+        final json =
+            jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+        final col = EndgameCollection.fromJson(json);
+        expect(col.count, greaterThan(0), reason: '${file.path} 题集为空');
+        expect(col.count, (json['puzzles'] as List).length);
 
-        for (int i = 0; i < p.solution.length; i++) {
-          final mv = iccsToMove(p.solution[i]);
-          final side = board.plyCount.isEven ? ChessColor.red : ChessColor.black;
-          final piece = board.pieces[mv.from.x][mv.from.y];
-          expect(piece, isNotNull, reason: '${p.title} 第${i + 1}着起格空');
-          expect(piece!.color, side, reason: '${p.title} 第${i + 1}着非行方');
+        for (final p in col.puzzles) {
+          final board = boardFromFen(p.fen);
+          final starterRed = redTurnOfFen(p.fen);
+          final line = p.mainLine;
+          expect(p.solution, isNotEmpty, reason: '${p.title} 正解树为空');
           expect(
-            board.getSafeLegalMoves(mv.from.x, mv.from.y).contains(mv.to),
+            line.length.isOdd,
             isTrue,
-            reason: '${p.title} 第${i + 1}着 ${p.solution[i]} 非法/送将',
+            reason: '${p.title} 主变长度应为奇（末着由先行方走出）',
           );
-          board.makeMove(mv.from.x, mv.from.y, mv.to.x, mv.to.y);
+
+          for (int i = 0; i < line.length; i++) {
+            final mv = iccsToMove(line[i]);
+            final side =
+                board.plyCount.isEven ? ChessColor.red : ChessColor.black;
+            final piece = board.pieces[mv.from.x][mv.from.y];
+            expect(
+              piece,
+              isNotNull,
+              reason: '${p.title} 第${i + 1}着起格空',
+            );
+            expect(
+              piece!.color,
+              side,
+              reason: '${p.title} 第${i + 1}着非行方',
+            );
+            expect(
+              board.getSafeLegalMoves(mv.from.x, mv.from.y).contains(mv.to),
+              isTrue,
+              reason: '${p.title} 第${i + 1}着 ${line[i]} 非法/送将',
+            );
+            board.makeMove(mv.from.x, mv.from.y, mv.to.x, mv.to.y);
+          }
+          final loser = starterRed ? ChessColor.black : ChessColor.red;
+          expect(
+            board.isCheckmated(loser),
+            isTrue,
+            reason: '${p.title} 终局未将死续着方',
+          );
         }
-        final loser = starterRed ? ChessColor.black : ChessColor.red;
-        expect(board.isCheckmated(loser), isTrue, reason: '${p.title} 终局未将死续着方');
       }
     });
   });

@@ -35,15 +35,32 @@ const List<EndgameCategory> kEndgameCategories = [
     id: 'yasiyuanqu',
     asset: 'assets/endgames/yasiyuanqu.json',
     title: '适情雅趣',
-    subtitle: '明清古典排局 · 红先连杀',
+    subtitle: '明清古典排局 · 连杀入局',
   ),
-  // 未来接入示例（放入对应 JSON 资产后取消注释并按需调整文案）：
-  // EndgameCategory(
-  //   id: 'xqf',
-  //   asset: 'assets/endgames/xqf.json',
-  //   title: '渊蓉小花象残局',
-  //   subtitle: '江湖排局 · 实战精选',
-  // ),
+  EndgameCategory(
+    id: 'juesha',
+    asset: 'assets/endgames/juesha.json',
+    title: '绝杀与妙和',
+    subtitle: '古典连杀名局 · 多道正解',
+  ),
+  EndgameCategory(
+    id: 'lanke',
+    asset: 'assets/endgames/lanke.json',
+    title: '烂柯神机',
+    subtitle: '古典排局精选 · 强制成杀',
+  ),
+  EndgameCategory(
+    id: 'shiyong',
+    asset: 'assets/endgames/shiyong.json',
+    title: '实用残局精要',
+    subtitle: '车马炮兵实战定式 · 含黑先',
+  ),
+  EndgameCategory(
+    id: 'paiju',
+    asset: 'assets/endgames/paiju.json',
+    title: '排局荟萃',
+    subtitle: '杂家排局与中局妙手选辑',
+  ),
 ];
 
 class EndgameService extends ChangeNotifier {

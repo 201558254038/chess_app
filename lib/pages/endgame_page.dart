@@ -1,6 +1,7 @@
 // 残局挑战分类页：列出全部残局分类（题集）及其通关进度，点入进入该分类的选题页。
-// 数据与进度均来自 EndgameService；本页在每次 build 现读，从子页 pop 回来即自动
-// 刷新进度（对局通关时已 markCleared + notifyListeners）。
+// 数据与进度均来自 EndgameService；本页用 AnimatedBuilder 订阅服务变更——对局
+// 通关 markCleared 触发 notifyListeners 即重建刷新进度（pop 回来本身不触发重建：
+// 路由 maintainState 保留子树）。
 // 新增分类只需在 endgame_service.dart 的 kEndgameCategories 登记并放入对应资产。
 
 import 'package:flutter/material.dart';
@@ -23,6 +24,14 @@ class EndgamePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final svc = EndgameService.instance;
+    // 订阅通关进度变更（markCleared → notifyListeners → 重建现读）
+    return AnimatedBuilder(
+      animation: svc,
+      builder: (context, _) => _body(context, svc),
+    );
+  }
+
+  Widget _body(BuildContext context, EndgameService svc) {
     final cats = svc.categories;
 
     // 总进度概览（跨全部分类）

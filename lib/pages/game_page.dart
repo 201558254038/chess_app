@@ -21,14 +21,23 @@ import '../widgets/board_metrics.dart';
 import '../widgets/chess_board_widget.dart';
 import '../widgets/eval_bar.dart';
 
+/// 残局正解线一步完整台阶：该决策点选项集、玩家正解着、对手棋谱应着
+/// （杀着落在变着树叶节点时无应着）；悔棋直接还原 options，天然支持分支回退
+typedef _EgStep = ({
+  List<EndgameNode> options,
+  EndgameNode player,
+  EndgameNode? opp,
+});
+
 /// 象棋对战主页面（StatefulWidget）
 /// 承载棋盘渲染、用户交互、AI 走棋、游戏状态判定等核心 UI 逻辑
 /// 通过 [isPvP] 区分人人/人机，通过 [gameMode] 区分普通/暗棋
 /// 传入 [resumeRecord]（存档位记录）时从历史存档续战：
 /// 盘面由"初始快照 + 走子序列"重建，行方按手数奇偶还原
-/// 传入 [endgame]（残局题）时进入残局挑战模式：玩家执先行方，按正解线走子时
-/// 对手自动走出棋谱应着（干脆可复现）；一旦走偏离正解的合法着，则交由 AI 执
-/// 对手接管反击，真实下到一方将死/困毙才结算——可翻盘通关，也可能被反杀判负
+/// 传入 [endgame]（残局题）时进入残局挑战模式：玩家恒为题面先行方（红先/黑先
+/// 随题面），落子命中正解变着树任意分支时对手自动走主变应着（干脆可复现）；
+/// 一旦走偏离正解的合法着，则交由 AI 执对手接管反击，真实下到一方将死/困毙
+/// 才结算——可翻盘通关，也可能被反杀判负
 class ChessGamePage extends StatefulWidget {
   final bool isPvP; // 是否为人人对战模式（false 为人机对战）
   final AIDifficulty difficulty; // 人机对战的 AI 难度
@@ -76,20 +85,28 @@ class _ChessGamePageState extends State<ChessGamePage> {
   ChessColor get _aiColor =>
       _humanColor == ChessColor.red ? ChessColor.black : ChessColor.red;
 
-  /// 是否 180° 翻转棋盘视角：仅人机对战且玩家执黑时翻转，让自己的子始终在下方
-  bool get _flipped => !widget.isPvP && widget.humanColor == ChessColor.black;
+  /// 是否 180° 翻转棋盘视角：常规玩法仅人机且玩家执黑时翻转；
+  /// 残局按玩家实际执子色自适应（黑先题翻转，让自己的子始终在下方）
+  bool get _flipped =>
+      _isEndgame
+      ? _egPlayerColor == ChessColor.black
+      : !widget.isPvP && widget.humanColor == ChessColor.black;
 
   // —— 残局挑战模式状态（仅 widget.endgame != null 时生效）——
   /// 是否处于残局模式
   bool get _isEndgame => widget.endgame != null;
 
-  /// 正解线（题面 ICCS 预先解码为 Move 序列，玩家走偶数下标、对手自动走奇数下标）
-  late final List<Move> _egSolution;
+  /// 正解变着树游历态：_egOptions 为当前决策点的可选正解节点集（空 = 已走完）；
+  /// _egSteps 把已走台阶整体入栈（含当时选项集，悔棋时原位还原以支持分支回退）
+  final List<_EgStep> _egSteps = [];
+  List<EndgameNode> _egOptions = const [];
 
-  /// 当前正解线下标（指向玩家待走的那着；0 起，走完等于 _egSolution.length）
-  int _egPly = 0;
+  /// 对手棋谱应着在途窗口：玩家着飞完后再单独成帧提交应着（两着动画不糊在一起），
+  /// 期间屏蔽点击/悔棋；_egReplyGen 代数用于悔棋/重开时作废在途应着
+  bool _egAwaitReply = false;
+  int _egReplyGen = 0;
 
-  /// 玩家执子色：恒为题面先行方（本批题集全为红先）
+  /// 玩家执子色：恒为题面先行方（FEN 行方字段决定红先/黑先）
   ChessColor get _egPlayerColor =>
       (widget.endgame?.redTurn ?? true) ? ChessColor.red : ChessColor.black;
 
@@ -103,13 +120,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
   void initState() {
     super.initState();
     SoundService.init();
-    // 残局模式：按题面 FEN 摆盘、预解码正解线，先行方即玩家，不走 AI、不写对局记录
+    // 残局模式：按题面 FEN 摆盘、以变着树顶层作玩家首着选项，先行方即玩家，
+    // 不走 AI、不写对局记录
     if (_isEndgame) {
       final p = widget.endgame!;
       _board = boardFromFen(p.fen);
       _initialPieceData = _board.encodePieceSnapshot();
-      _egSolution = [for (final s in p.solution) iccsToMove(s)];
-      _egPly = 0;
+      _egOptions = p.solution;
       _currentTurn = p.redTurn ? ChessColor.red : ChessColor.black;
       return;
     }
@@ -351,9 +368,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
   // =========================================================================
 
   /// 残局专属单击处理（仅在尚未偏离正解时进入）：选子/改选与常规一致，
-  /// 落子命中正解线当前那着（玩家恒走偶数下标 _egPly）则提交并自动走奇数下标
-  /// 的对手棋谱应着，走完末着即判通关；落子为合法但非正解时不再拒绝，而是接受
-  /// 该着、置 _egOffBook 切换到 AI 执对手接管，从此进入真实对局
+  /// 落子命中变着树当前决策点的任一分支正解则提交并自动走主变对手应着
+  /// （分帧落地、各走各的飞行动画），应着为空即叶节点杀着、即时通关；
+  /// 落子为合法但非正解时不再拒绝，而是接受该着、置 _egOffBook 切换到 AI
+  /// 执对手接管，从此进入真实对局
   void _handleEndgameTap(int row, int col) {
     // 未选中：仅选中先行方（玩家）棋子
     if (_selectedPoint == null) {
@@ -375,32 +393,41 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
     final target = Point<int>(row, col);
     if (_board.getSafeLegalMoves(fr, fc).contains(target)) {
-      final expect = _egSolution[_egPly];
-      final hit = expect.from.x == fr &&
-          expect.from.y == fc &&
-          expect.to.x == row &&
-          expect.to.y == col;
-      if (hit) {
-        bool? cleared;
+      // 比对变着树：落点属于当前决策点任一正解分支即命中棋谱
+      final iccs = moveToIccs(Move(from: Point<int>(fr, fc), to: target));
+      EndgameNode? hit;
+      for (final n in _egOptions) {
+        if (n.move == iccs) {
+          hit = n;
+          break;
+        }
+      }
+      if (hit != null) {
+        final player = hit; // 非空拷贝：setState 闭包捕获不参与流类型提升
+        // 对手应着取命中节点首子（主变）；无子即本着为杀着（校验期保证叶处将死）
+        final opp = player.children.isEmpty ? null : player.children.first;
         setState(() {
           _board.makeMove(fr, fc, row, col); // 玩家正解着
-          _egPly++;
           _selectedPoint = null;
           _hintMove = null;
-          if (_egPly >= _egSolution.length) {
-            // 先行方走完杀着（正解线末着下标为偶，长度恒奇）→ 通关
+          _egSteps.add((options: _egOptions, player: player, opp: opp));
+          if (opp == null) {
+            // 叶节点杀着落地 → 即时通关
             _isGameOver = true;
-            cleared = true;
+            _egOptions = const [];
           } else {
-            final opp = _egSolution[_egPly]; // 对手自动应正解着（奇数下标）
-            _board.makeMove(opp.from.x, opp.from.y, opp.to.x, opp.to.y);
-            _egPly++;
+            // 下一决策点 = 对手应着之下的玩家选项集（可多路分支）；
+            // 应着延至下一帧提交，两着飞行动画不糊在同一帧
+            _egOptions = opp.children;
+            _egAwaitReply = true;
           }
         });
         _playEndgameMoveSound();
-        if (cleared == true) {
+        if (opp == null) {
           SoundService.playCheckmate();
           _showEndgameResult(win: true);
+        } else {
+          _applyEndgameReply(opp);
         }
         return;
       }
@@ -441,6 +468,21 @@ class _ChessGamePageState extends State<ChessGamePage> {
     } else {
       SoundService.playMove();
     }
+  }
+
+  /// 对手棋谱应着的分帧提交：等玩家那着 _ArcMover 飞完（约 450ms）后另起
+  /// setState，应着自然获得自己的飞行动画；悔棋/重开递增代数作废在途应着
+  void _applyEndgameReply(EndgameNode opp) {
+    final gen = ++_egReplyGen;
+    final mv = iccsToMove(opp.move);
+    Future.delayed(const Duration(milliseconds: 450), () {
+      if (!mounted || gen != _egReplyGen || !_egAwaitReply) return;
+      setState(() {
+        _board.makeMove(mv.from.x, mv.from.y, mv.to.x, mv.to.y);
+        _egAwaitReply = false;
+      });
+      _playEndgameMoveSound();
+    });
   }
 
   /// 残局真实终局判定（偏离正解进入 AI 对局后）：任一方被将死/困毙即结算
@@ -532,8 +574,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 残局悔棋：
-  /// - 正解线内（未偏离）：撤销上一回合（玩家正解着 + 对手棋谱应着共 2 步）回到
-  ///   上一个待决策点；若已通关（末着为玩家单独杀着、无对手应着）则仅撤 1 步复活
+  /// - 正解线内（未偏离）：撤销上一台阶（玩家正解着 + 对手棋谱应着共 2 步）回到
+  ///   上一个待决策点；若末着为叶节点杀着（无对手应着）则仅撤 1 步复活；
+  ///   对手应着在途窗口内禁止悔棋
   /// - 已偏离（AI 接管）：按真实对局悔棋，轮到玩家时撤 2 步（AI+玩家），
   ///   回到空局则自动恢复正解模式；AI 搜索中禁止悔棋
   void _undoEndgame() {
@@ -550,8 +593,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
         for (int i = 0; i < steps; i++) {
           if (_board.history.isNotEmpty) _board.undoMove();
         }
-        // 退回题面起点则恢复正解模式，重新按棋谱比对
-        if (_board.history.isEmpty) _egOffBook = false;
+        // 退回题面起点则恢复正解模式（变着树游历态同步复位），重新按棋谱比对
+        if (_board.history.isEmpty) {
+          _egOffBook = false;
+          _egSteps.clear();
+          _egOptions = widget.endgame!.solution;
+        }
         _selectedPoint = null;
         _currentTurn = _board.history.length.isEven
             ? _egPlayerColor
@@ -561,31 +608,31 @@ class _ChessGamePageState extends State<ChessGamePage> {
       });
       return;
     }
+    // 正解线内：整体回退一个台阶，还原该决策点选项集（分支回退后重选他路正解仍可用）；
+    // 末着为叶节点杀着（无应着）时仅撤 1 步复活
+    if (_egAwaitReply) return; // 对手应着在途，悔棋禁手
+    if (_egSteps.isEmpty) return; // 已在题面起点
+    final last = _egSteps.removeLast();
     setState(() {
       _hintMove = null;
-      if (_isGameOver) {
-        // 通关态：撤销玩家最后一着杀着，回到待走子状态
-        if (_board.undoMove()) _egPly--;
-        _isGameOver = false;
-      } else if (_egPly >= 2 && _board.history.length >= 2) {
-        _board.undoMove(); // 先撤对手应着
-        _board.undoMove(); // 再撤玩家正解着
-        _egPly -= 2;
-      } else if (_board.history.isNotEmpty) {
-        _board.undoMove();
-        _egPly--;
-      }
+      _isGameOver = false;
+      _board.undoMove();
+      if (last.opp != null) _board.undoMove(); // 有对手应着时再撤玩家正解着
+      _egOptions = last.options;
       _selectedPoint = null;
       _currentTurn = _egPlayerColor;
     });
   }
 
-  /// 残局重开：就地复位盘面到题面 FEN、清空正解进度/偏离态与选中/终局态
+  /// 残局重开：就地复位盘面到题面 FEN、清空变着树游历态/偏离态与选中/终局态
   void _resetEndgame() {
     _aiGeneration++; // 作废 AI 正在思考中的搜索结果
+    _egReplyGen++; // 作废在途的对手棋谱应着
     setState(() {
       fillBoardFromFen(_board, widget.endgame!.fen);
-      _egPly = 0;
+      _egSteps.clear();
+      _egOptions = widget.endgame!.solution;
+      _egAwaitReply = false;
       _egOffBook = false;
       _selectedPoint = null;
       _hintMove = null;
@@ -682,9 +729,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 流程：未选中 → 选中己方棋子；已选中 → 点自身取消 / 点合法目标走子 /
   /// 点己方其他棋子切换选中 / 其余（空点、不可达敌子）取消选中
   void _handleTap(TapDownDetails details, BuildContext context) {
-    // 游戏结束或轮到引擎接手的对手（常规人机 AI 侧 / 残局偏离后）时，忽略玩家点击
+    // 游戏结束、轮到引擎接手的对手（常规人机 AI 侧 / 残局偏离后）或对手棋谱
+    // 应着在途窗口时，忽略玩家点击
     if (_isGameOver ||
-        (_enginePlaysForOpponent && _currentTurn == _aiColor)) {
+        (_enginePlaysForOpponent && _currentTurn == _aiColor) ||
+        (_isEndgame && _egAwaitReply)) {
       return;
     }
 
@@ -843,11 +892,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 人人局固定中等；开局库/时间倍率等设置由 thinkAiMove 内部统一生效；
   /// 异步期间用全局手数校验：思考中玩家走子/悔棋则丢弃过期结果
   void _showHint() async {
-    // 残局且仍在正解线上：提示直接给出棋谱当前那着（不走 AI 搜索）；
+    // 残局且仍在正解线上：提示直接给出棋谱当前主变那着（不走 AI 搜索）；
     // 偏离正解后（_egOffBook）则落入下方通用引擎支招，推荐当前行方的最佳着
     if (_isEndgame && !_egOffBook) {
-      if (_isGameOver || _egPly >= _egSolution.length) return;
-      setState(() => _hintMove = _egSolution[_egPly]);
+      if (_isGameOver || _egAwaitReply || _egOptions.isEmpty) return;
+      setState(() => _hintMove = iccsToMove(_egOptions.first.move));
       return;
     }
     if (_isGameOver || _isHintThinking) return;

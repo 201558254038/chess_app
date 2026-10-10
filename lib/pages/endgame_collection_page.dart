@@ -1,6 +1,7 @@
 // 残局分类内的选题页：列出该分类（题集）全部题目（含通关状态），点入进入残局对局页。
-// 数据与进度均来自 EndgameService（按 collectionId 取本类题集与进度）；本页在每次
-// build 现读，从对局页 pop 回来即自动刷新通关标记（对局通关时已 markCleared）。
+// 数据与进度均来自 EndgameService（按 collectionId 取本类题集与进度）；本页用
+// AnimatedBuilder 订阅服务变更——对局页 markCleared 触发 notifyListeners 即重建
+// 刷新通关计数与勾选（pop 回来本身不触发重建：路由 maintainState 保留子树）。
 
 import 'package:flutter/material.dart';
 
@@ -31,6 +32,14 @@ class EndgameCollectionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final svc = EndgameService.instance;
+    // 订阅通关进度变更（markCleared → notifyListeners → 重建现读）
+    return AnimatedBuilder(
+      animation: svc,
+      builder: (context, _) => _body(context, svc),
+    );
+  }
+
+  Widget _body(BuildContext context, EndgameService svc) {
     final puzzles = svc.puzzlesOf(collectionId);
     final cleared = svc.clearedIn(collectionId);
     final total = svc.totalIn(collectionId);
@@ -102,7 +111,7 @@ class EndgameCollectionPage extends StatelessWidget {
                           color: done ? Colors.green : Colors.brown.shade400,
                         ),
                         title: Text(p.title),
-                        subtitle: Text('共 ${p.solution.length} 着'),
+                        subtitle: Text('主变共 ${p.mainLine.length} 着'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _start(context, p),
                       );

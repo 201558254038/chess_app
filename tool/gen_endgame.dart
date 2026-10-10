@@ -67,12 +67,14 @@ Future<void> main(List<String> args) async {
       'source': sourceName,
       'fen': fen,
       'turn': redTurnOfFen(fen) ? 'w' : 'b',
-      'solution': solution,
+      // 变着树格式（与 lib/core/endgame_puzzle.dart EndgameNode 同源）：
+      // eglib 源仅有单条正解线，退化为每层一子的链树
+      'solution': _chainTree(solution),
     });
   }
 
   final json = const JsonEncoder.withIndent('  ').convert({
-    'version': 1,
+    'version': 2,
     'source': sourceName,
     'generated': DateTime.now().toIso8601String(),
     'count': accepted.length,
@@ -89,6 +91,15 @@ Future<void> main(List<String> args) async {
       print('  $r');
     }
   }
+}
+
+/// 把线性正解线串成链形变着树（每层恰一子，m=着法、v=后续变着数组）
+List<Map<String, dynamic>> _chainTree(List<String> line) {
+  final nodes = <Map<String, dynamic>>[];
+  for (int i = line.length - 1; i >= 0; i--) {
+    nodes.add({'m': line[i], if (nodes.isNotEmpty) 'v': [nodes.removeLast()]});
+  }
+  return nodes.reversed.toList();
 }
 
 /// 重放校验一道题的正解线：全部合法且终局将死续着方则返回 null，
