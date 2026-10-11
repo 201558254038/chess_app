@@ -95,4 +95,40 @@ void main() {
       });
     }
   });
+
+  group('残局就地重开清残留重复键', () {
+    // 红车沿 4/3 列反复照将黑将、黑将 (0,4)↔(0,3) 被迫来回的四拍循环盘
+    // （与 perpetual_check_test 同型），FEN 行序 r0=黑底→r9=红底
+    const fen = '4k4/9/9/9/3R5/9/9/9/9/5K3 w';
+
+    test('fillBoardFromFen 重摆后回落起点单键，清掉上一局计数', () {
+      final board = boardFromFen(fen);
+      expect(board.checkKeyHistory.length, 1, reason: '初摆仅起点键');
+
+      // 跑一轮四拍循环，使照将局面 A 计入键历史
+      board.makeMove(4, 3, 4, 4); // 红车照将 → A
+      final keyA = board.checkKeyHistory.last;
+      board.makeMove(0, 4, 0, 3); // 黑将避将
+      board.makeMove(4, 4, 4, 3); // 红车再照将 → A1
+      board.makeMove(0, 3, 0, 4); // 黑将回位
+      expect(
+        board.checkKeyHistory.where((k) => k == keyA).length,
+        greaterThan(0),
+        reason: '循环已把照将局面键计入历史',
+      );
+
+      // 模拟「重玩本题」：就地重摆同一题面（复用同一 _board 实例）
+      fillBoardFromFen(board, fen);
+      expect(
+        board.checkKeyHistory.length,
+        1,
+        reason: '重开后应只剩起点键，上一局累积的键须清空',
+      );
+      expect(
+        board.checkKeyHistory.where((k) => k == keyA).length,
+        0,
+        reason: '残留的照将局面键必须被清除，否则重走即满阈误判和/判负',
+      );
+    });
+  });
 }

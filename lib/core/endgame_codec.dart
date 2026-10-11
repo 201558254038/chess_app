@@ -100,4 +100,7 @@ void fillBoardFromFen(ChessBoard board, String fen, {int plyBase = 40}) {
   board.eatenBlackPieces.clear();
   // 红先取偶手数、黑先取奇手数，plyCount 奇偶与 FEN 行方对齐
   board.plyOffset = redTurn ? plyBase : plyBase + 1;
+  // 重摆必须同步重建重复局/长将键历史基线：两栈为 ChessBoard 私有，
+  // 不清则残留上一局计数，新一局重走到上一局重复局面即触发自动判和/判负
+  board.reseedKeyHistories(redTurn ? ChessColor.red : ChessColor.black);
 }

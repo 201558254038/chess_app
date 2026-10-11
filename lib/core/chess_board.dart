@@ -624,6 +624,21 @@ class ChessBoard {
     lastMove = null;
     eatenRedPieces.clear();
     eatenBlackPieces.clear();
+    // 残局重开等路径可能改过plyOffset，重开必须回到全新局
+    plyOffset = 0;
+  }
+
+  /// 就地重摆盘面后重建键历史基线：清空两条私有键栈并压入当前盘面作为
+  /// 起点（对齐 initBoard 语义），供 fillBoardFromFen 等类 reset 场景调用。
+  /// 若残留上一局的键，新一局重走到上一局的重复局面时计数即满阈值，
+  /// 开局不久就被 repetitionOutcome 自动判和/判负
+  void reseedKeyHistories(ChessColor firstMover) {
+    _positionKeyHistory
+      ..clear()
+      ..add(computeHash());
+    _checkKeyHistory
+      ..clear()
+      ..add(perpetualKey(firstMover));
   }
 
   /// 计算当前局面的唯一哈希字符串（用于 AI 避免重复局面检测）

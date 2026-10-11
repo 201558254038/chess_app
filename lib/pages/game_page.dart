@@ -207,7 +207,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
   @override
   void dispose() {
-    SoundService.dispose();
+    // 不销毁 SoundService 静态播放器：页面异步销毁可能晚于新一局 initState，
+    // 销毁后 _initialized 仍为 true 不会重建，导致新一局音效永久失效
     super.dispose();
   }
 
