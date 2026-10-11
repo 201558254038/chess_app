@@ -196,4 +196,15 @@ class EndgameService extends ChangeNotifier {
     _collections.clear();
     instance._cleared.clear();
   }
+
+  /// 测试专用：直接注入题集（绕开 rootBundle 资产读取），供选题页 UI 用例造数据
+  @visibleForTesting
+  static void seedCollectionsForTest(
+    Map<String, EndgameCollection> collections,
+  ) {
+    _collections
+      ..clear()
+      ..addAll(collections);
+    instance.notifyListeners();
+  }
 }

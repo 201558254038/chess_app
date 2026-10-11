@@ -38,6 +38,8 @@ typedef _EgStep = ({
 /// 随题面），落子命中正解变着树任意分支时对手自动走主变应着（干脆可复现）；
 /// 一旦走偏离正解的合法着，则交由 AI 执对手接管反击，真实下到一方将死/困毙
 /// 才结算——可翻盘通关，也可能被反杀判负
+/// 对局中可随时开启「研究模式」：棋谱与 AI 全部摘除、红黑改由玩家双手自走，
+/// 终局仅提示不记通关（详见 _toggleResearch）
 class ChessGamePage extends StatefulWidget {
   final bool isPvP; // 是否为人人对战模式（false 为人机对战）
   final AIDifficulty difficulty; // 人机对战的 AI 难度
@@ -113,8 +115,15 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 是否已偏离正解线：true 后对手交由 AI 接管，真实下到将死/困毙才分胜负
   bool _egOffBook = false;
 
-  /// 对手是否由引擎接管走子：残局偏离正解后，或常规人机对战轮到 AI 时
-  bool get _enginePlaysForOpponent => _isEndgame ? _egOffBook : !widget.isPvP;
+  /// 是否处于研究模式（残局专属开关）：开启后红黑双方均由玩家手动轮走，
+  /// 正解树游历与 AI 接管全部摘除，终局仅提示、不记通关进度；
+  /// 关闭则本题重开回到挑战（研究中任意摆弄后局面已不在正解线上）
+  bool _egResearch = false;
+
+  /// 对手是否由引擎接管走子：残局偏离正解后（研究模式开启则摘除），
+  /// 或常规人机对战轮到 AI 时
+  bool get _enginePlaysForOpponent =>
+      _isEndgame ? (_egOffBook && !_egResearch) : !widget.isPvP;
 
   @override
   void initState() {
@@ -695,6 +704,15 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 正解线内不裁断（棋谱短线不循环）
   void _checkEndgameOver() {
     if (_isGameOver) return;
+    // 研究模式：仅将死/困毙提示收尾（不记通关不进下一题），
+    // 重复循环与无吃子时钟不裁断——研究时允许随意回环摆弄
+    if (_egResearch) {
+      if (_board.isCheckmated(_currentTurn)) {
+        _isGameOver = true;
+        _showResearchResult();
+      }
+      return;
+    }
     if (_board.isCheckmated(_currentTurn)) {
       _isGameOver = true;
       _showEndgameResult(win: _currentTurn != _egPlayerColor);
@@ -813,13 +831,157 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
+  /// 残局研究模式开关：开启后棋谱与 AI 全部摘除，红黑双方改由玩家手动轮走
+  /// （作废旧在途 AI 搜索与对手在途棋谱应着）；研究中局面不再在正解线上，
+  /// 无法携局续挑，故关闭时确认后本题重开；终局态也允许开启，从终局继续摆弄
+  Future<void> _toggleResearch() async {
+    if (_egResearch) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('退出研究'),
+          content: const Text('退出研究将把本题重开，回到挑战模式。继续？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('继续研究'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('退出研究'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      setState(() => _egResearch = false);
+      _resetEndgame();
+      return;
+    }
+    setState(() {
+      _aiGeneration++; // 作废在途的 AI 接管搜索
+      _egReplyGen++; // 作废在途的对手棋谱应着
+      _egAwaitReply = false;
+      // 正解线内 _currentTurn 恒停在先行方不随应着翻转，
+      // 改按实际末手走子方反推研究方的行棋方（吃子后终点子即末手之子）
+      if (_board.history.isNotEmpty) {
+        final mv = _board.history.last.move;
+        final mover = _board.pieces[mv.to.x][mv.to.y]?.color;
+        if (mover != null) {
+          _currentTurn = mover == ChessColor.red
+              ? ChessColor.black
+              : ChessColor.red;
+        }
+      }
+      _egResearch = true;
+      _isGameOver = false; // 关掉结算窗后也可开启：从终局/当前局继续探索
+      _selectedPoint = null;
+      _hintMove = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('研究模式：双方由你轮走，棋谱与 AI 已摘除（不记通关）'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  /// 研究模式终局窗：仅报终局结果，不记通关、无“下一题”；
+  /// 「重开本题」保持研究直接重摆，「退出并重开」复位挑战态；
+  /// 右上角×仅关窗回棋盘（终局态保留，悔一步复活继续摆弄）
+  void _showResearchResult() {
+    final loserName = _currentTurn == ChessColor.red ? '红方' : '黑方';
+    // 区分绝杀/困毙文案（口径同挑战：无路可走即负，被将为杀、未被将为困毙）
+    final reason = _board.isKingInCheck(_currentTurn)
+        ? '$loserName被绝杀，无路可走！'
+        : '$loserName被困毙，无路可走！';
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Stack(
+          alignment: Alignment.center,
+          children: [
+            const Text('终局 · 研究'),
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                icon: const Icon(Icons.close, size: 22),
+                tooltip: '关闭（回到棋盘，可悔棋复活）',
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              reason,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '研究模式不记通关',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
+            ),
+          ],
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              setState(() => _egResearch = false);
+              _resetEndgame();
+            },
+            child: const Text('退出并重开'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              _resetEndgame(); // 保持研究模式，重摆本题
+            },
+            child: const Text('重摆本题'),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 残局悔棋：
+  /// - 研究模式：同人人局逐步回退 1 手；撤回题面起点（空局）时自动退出研究、
+  ///   复位挑战（棋谱游历态归零）
   /// - 正解线内（未偏离）：撤销上一台阶（玩家正解着 + 对手棋谱应着共 2 步）回到
   ///   上一个待决策点；若末着为叶节点杀着（无对手应着）则仅撤 1 步复活；
   ///   对手应着在途窗口内禁止悔棋
   /// - 已偏离（AI 接管）：按真实对局悔棋，轮到玩家时撤 2 步（AI+玩家），
   ///   回到空局则自动恢复正解模式；AI 搜索中禁止悔棋
   void _undoEndgame() {
+    if (_egResearch) {
+      _aiGeneration++; // 防护：若有残留 AI 搜索在途即作废
+      setState(() {
+        _hintMove = null;
+        _isGameOver = false;
+        _board.undoMove(); // 入口已保证非空局，逐步回退 1 手
+        _selectedPoint = null;
+        // 全程严格红黑交替自题面先行方起算：按剩余手数奇偶还原行方
+        _currentTurn = _board.history.length.isEven
+            ? _egPlayerColor
+            : (_egPlayerColor == ChessColor.red
+                  ? ChessColor.black
+                  : ChessColor.red);
+        if (_board.history.isEmpty) {
+          _egResearch = false;
+          _egOffBook = false;
+          _egSteps.clear();
+          _egOptions = widget.endgame!.solution;
+        }
+      });
+      return;
+    }
     if (_egOffBook) {
       if (_isAiThinking) return; // AI 搜索中不可悔
       _aiGeneration++; // 作废在途搜索结果
@@ -966,11 +1128,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
       : piece.color;
 
   /// 重复禁走是否约束本页玩家选着：暗棋豁免（将军信息不可靠）、
-  /// 设置 limit=0 关闭、残局正解线内以棋谱为准不过滤（偏离后 AI 接管即生效）
+  /// 设置 limit=0 关闭、残局正解线内以棋谱为准不过滤（偏离后 AI 接管即生效）、
+  /// 研究模式豁免（允许回环摆弄）
   bool get _repeatFilterOn =>
       !_board.isDarkMode &&
       AppSettings.instance.perpetualCheckLimit > 0 &&
-      !(_isEndgame && !_egOffBook);
+      !(_isEndgame && (!_egOffBook || _egResearch));
 
   /// (fr,fc)→(tr,tc) 是否为行棋方被重复禁走的促着（AI 与人类同受约束）
   bool _isBannedTap(int fr, int fc, int tr, int tc) =>
@@ -1003,9 +1166,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
     final row = pos.x;
     final col = pos.y;
 
-    // 残局且尚未偏离正解：交由专属处理（比对棋谱/自动应着/切 AI）；
-    // 一旦 _egOffBook，则落入下方常规“人走一步、引擎应一步”流程
-    if (_isEndgame && !_egOffBook) {
+    // 残局且尚未偏离正解也未开研究：交由专属处理（比对棋谱/自动应着/切 AI）；
+    // 一旦 _egOffBook 或 _egResearch，则落入下方常规走子流程
+    // （研究模式下双方均由玩家手走，偏离后则由引擎应一步）
+    if (_isEndgame && !_egOffBook && !_egResearch) {
       _handleEndgameTap(row, col);
       return;
     }
@@ -1166,8 +1330,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 异步期间用全局手数校验：思考中玩家走子/悔棋则丢弃过期结果
   void _showHint() async {
     // 残局且仍在正解线上：提示直接给出棋谱当前主变那着（不走 AI 搜索）；
-    // 偏离正解后（_egOffBook）则落入下方通用引擎支招，推荐当前行方的最佳着
-    if (_isEndgame && !_egOffBook) {
+    // 偏离正解或开启研究后则落入下方通用引擎支招，推荐当前行方的最佳着
+    if (_isEndgame && !_egOffBook && !_egResearch) {
       if (_isGameOver || _egAwaitReply || _egOptions.isEmpty) return;
       setState(() => _hintMove = iccsToMove(_egOptions.first.move));
       return;
@@ -1299,9 +1463,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
           .toList();
     }
 
-    // 根据模式与难度生成顶部标题文案
+    // 根据模式与难度生成顶部标题文案（残局开启研究时标注「研究」）
     final String modeTitle = _isEndgame
-        ? '残局·${widget.endgame!.title}'
+        ? '${_egResearch ? '研究' : '残局'}·${widget.endgame!.title}'
         : _board.isDarkMode
         ? '暗象棋'
         : (widget.isPvP ? '人人对战' : '人机对战 (${_getDifficultyText()})');
@@ -1488,8 +1652,24 @@ class _ChessGamePageState extends State<ChessGamePage> {
                                 ? null
                                 : _showHint,
                           ),
-                          // 评估条显隐开关：按需展开查看实时局面分（暗棋/残局不提供，不出按钮）
-                          if (!_board.isDarkMode && !_isEndgame)
+                          // 研究模式开关（仅残局）：开启后双方由玩家手走，
+                          // 棋谱/AI 摘除、不记通关；关闭则确认后本题重开
+                          if (_isEndgame)
+                            IconButton(
+                              icon: Icon(
+                                Icons.splitscreen,
+                                color: _egResearch
+                                    ? Colors.brown.shade800
+                                    : null,
+                              ),
+                              tooltip: _egResearch
+                                  ? '退出研究（本题重开回到挑战）'
+                                  : '研究模式（自己走两边）',
+                              onPressed: _toggleResearch,
+                            ),
+                          // 评估条显隐开关：按需展开查看实时局面分（暗棋不提供，
+                          // 残局仅研究模式提供——正解线/AI 接管局泄露评估无意义）
+                          if (!_board.isDarkMode && (!_isEndgame || _egResearch))
                             IconButton(
                               icon: Icon(
                                 _showEvalBar ? Icons.visibility_off : Icons
@@ -1533,9 +1713,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
                                 : _saveSaveSlot,
                           ),
                           // 求和/认输：终局、AI 思考中禁用；暗棋不出求和按钮
-                          //（评估分泄露暗子信息）；残局仅偏离正解（AI 接管）后可用，
+                          //（评估分泄露暗子信息）；残局仅偏离正解（AI 接管）且
+                          // 未开研究时可用（研究无胜负结算概念），
                           // 对手应着在途窗口同样禁用
-                          if ((!_isEndgame || _egOffBook) && !_board.isDarkMode)
+                          if ((!_isEndgame ||
+                                  (_egOffBook &&
+                                      !_egResearch &&
+                                      !_board.isDarkMode)))
                             IconButton(
                               icon: const Icon(
                                 Icons.handshake,
@@ -1549,7 +1733,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
                                   ? null
                                   : _offerDraw,
                             ),
-                          if (!_isEndgame || _egOffBook)
+                          if (!_isEndgame || (_egOffBook && !_egResearch))
                             IconButton(
                               icon: const Icon(
                                 Icons.flag,
