@@ -49,14 +49,15 @@ class ChessBoard {
   /// 切勿在 AI 门控中直接用 history.length（快照盘只有 2 步）
   int get plyCount => plyOffset + history.length;
 
-  /// 60 回合判和阈值：自最近一次吃子起双方合计满 60 半步（30 个整回合）
-  /// 无人吃子即判和（官方 60 回合规则的半步口径，作为重复禁走兜不住时
-  /// 的长时长保险丝）
-  static const int kDrawNoCapturePlies = 60;
+  /// 60 回合判和阈值：官方规则“60 回合不吃子判和”中双方各走一次计 1 回合，
+  /// 即 120 半步（60 整回合）无人吃子才判和；作为重复禁走兜不住时的
+  /// 长时长保险丝。旧值 60 半步（=30 回合）把“回合”误当“半步”计数，
+  /// 会在长将循环成熟到禁走/判负之前提前判和，让循环将军方受益（已修）
+  static const int kDrawNoCapturePlies = 120;
 
-  /// 自最近一次吃子以来的半步数（60 回合判和时钟）：回溯 history 至
-  /// 首个带 eatenPiece 的记录；仅真实对局盘有意义（AI 快照盘 history
-  /// 截断为最近 2 步，不参与裁断）
+  /// 自最近一次吃子以来的半步数（60 回合判和时钟，阈值见
+  /// [kDrawNoCapturePlies]）：回溯 history 至首个带 eatenPiece 的记录；
+  /// 仅真实对局盘有意义（AI 快照盘 history 截断为最近 2 步，不参与裁断）
   int get noCapturePlies {
     int n = 0;
     for (int i = history.length - 1; i >= 0; i--) {

@@ -666,6 +666,29 @@ class ChessAI {
     return RepetitionOutcome(playable: playable, hasCheckBan: hasCheckBan);
   }
 
+  /// 重复禁走掏空后的终局裁断口径（对齐官方待判局面“不变作和/犯方判负”精神）：
+  /// - 行棋方未被掏空 → [RepetitionVerdict.playing]，对局继续；
+  /// - 掏空且行棋方正被将军 → [RepetitionVerdict.opponentLoss]：解将唯一/有限的
+  ///   应着因促重复被禁，而对方（刚落定照将的一方）着法宽裕禁之不尽——
+  ///   犯方是对家，“被将方被禁到无路可走”若误判和恰好让长将者受益
+  ///  （用户实录回归：黑车双列循环照将，红帅唯一解将被禁即达阈，旧口径误判和）；
+  /// - 掏空且禁集含“落定即将军”着 → [RepetitionVerdict.moverLoss]：
+  ///   行棋方未被将却循环带将不肯变着，长将犯方即行棋方；
+  /// - 其余（未被将、禁集全为非将着）→ [RepetitionVerdict.draw]：互摆无犯不变作和。
+  /// 被将分支优先于含将：被将方的循环应将着落定后对家不被将、禁集天然不含将，
+  /// 两分支正常不重叠；万一重叠（应将兼反将）受害者仍是被将方
+  static RepetitionVerdict repetitionVerdict(
+    ChessBoard board,
+    ChessColor mover,
+    int limit,
+  ) {
+    final oc = repetitionOutcome(board, mover, limit);
+    if (!oc.exhausted) return RepetitionVerdict.playing;
+    if (board.isKingInCheck(mover)) return RepetitionVerdict.opponentLoss;
+    if (oc.hasCheckBan) return RepetitionVerdict.moverLoss;
+    return RepetitionVerdict.draw;
+  }
+
   /// 单着判禁探测（供 UI 过滤玩家可选着）：口径与 [repetitionOutcome] 一致
   /// ——模拟该着落定后的复合键，历史已累计出现 [limit] 次（再走即促第
   /// limit+1 次同形）则返回 true；[limit] <= 0 或暗棋恒不禁
@@ -1804,4 +1827,20 @@ class RepetitionOutcome {
 
   /// 行棋方全部合法着都被重复禁走规则掏空
   bool get exhausted => playable.isEmpty;
+}
+
+/// 重复禁走掏空后的终局裁断结论（见 [ChessAI.repetitionVerdict]）：
+/// 区分“犯方是谁”，修复旧口径中“被长将方应将反被禁→判和，长将者受益”的误判
+enum RepetitionVerdict {
+  /// 未被掏空，对局继续
+  playing,
+
+  /// 行棋方禁集含将：行棋方自身长将不肯变，行棋方判负
+  moverLoss,
+
+  /// 行棋方被将且解将着全被重复禁走：对家长将不肯变，对家判负
+  opponentLoss,
+
+  /// 行棋方未被将、禁集全为非将着：双方互摆无犯，不变作和
+  draw,
 }

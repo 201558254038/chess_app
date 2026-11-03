@@ -8,6 +8,9 @@
 // （吃子/翻面均由 makeMove 依同一规则重建，无需逐步存档中间态）。
 // 容量封顶 kMaxRecords：超出淘汰最旧，防 prefs 膨胀；持久化不可用
 // （单元测试/不受支持平台）时静退化为进程内记录，不丢功能。
+// 单局棋谱另支持剪贴板 JSON 往返（exportText/parseExport/importRecord），
+// 供棋谱分享与跨设备迁移；与 BackupService 全量备份文本靠 kind 区分，
+// 互不误吃。
 
 import 'dart:convert';
 
@@ -159,6 +162,55 @@ class GameRecordService {
   static Future<void> remove(String id) async {
     _records.removeWhere((r) => r.id == id);
     await _persist();
+  }
+
+  // —— 单局棋谱剪贴板导出/导入（JSON 文本往返，全平台可用、零新依赖）——
+
+  /// 导出格式标识与版本：kind 与全量备份文本（BackupService，无 kind、
+  /// 带 data 表）互斥校验，两种文本互相导入均会被拒绝
+  static const String kExportKind = 'game_record';
+  static const int kExportFormat = 1;
+
+  /// 单局导出为可读 JSON 文本（带 app/kind/format 标记信封，缩进便于
+  /// 粘贴到备忘录后肉眼核对）
+  static String exportText(GameRecord record) =>
+      const JsonEncoder.withIndent('  ').convert({
+        'app': 'chess_app',
+        'kind': kExportKind,
+        'format': kExportFormat,
+        'record': record.toJson(),
+      });
+
+  /// 解析单局导出文本：非本应用棋谱/结构损坏返回 null（整体校验零副作用）
+  static GameRecord? parseExport(String raw) {
+    try {
+      final root = jsonDecode(raw);
+      if (root is! Map ||
+          root['app'] != 'chess_app' ||
+          root['kind'] != kExportKind ||
+          root['record'] is! Map) {
+        return null;
+      }
+      return GameRecord.fromJson(
+        Map<String, dynamic>.from(root['record'] as Map),
+      );
+    } catch (_) {
+      // fromJson 逐字段强转失败（伪造/损坏文本）同判非法
+      return null;
+    }
+  }
+
+  /// 导入外源单局记录（插到最前 + 裁剪 + 落盘）；同 id 已存在则跳过防重复
+  /// 导入堆叠，返回是否实际写入
+  static Future<bool> importRecord(GameRecord record) async {
+    await load();
+    if (_records.any((r) => r.id == record.id)) return false;
+    _records.insert(0, record);
+    if (_records.length > kMaxRecords) {
+      _records.removeRange(kMaxRecords, _records.length);
+    }
+    await _persist();
+    return true;
   }
 
   /// 清空全部历史

@@ -3,9 +3,12 @@
 // 已终局点击进入回放页；进行中的存档（winner 为空）点击进入对局页续战，
 // 存档不在此消费——保留至该局真正终局时随 append 清理，中途退出不丢进度；
 // 左滑/删除图标移除单局；右上角可清空全部。
+// 单局导出：行内按钮把该局棋谱 JSON 写入剪贴板（与设置页备份同模式），
+// 右上角导入按钮从剪贴板读回恢复（同 id 去重，两种文本互斥校验）。
 // initState 挂服务变更监听（终局写入/删除即时重建整页，含按钮显隐）。
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/chess_ai.dart'; // AIDifficulty（存档续局需把难度文案映回枚举）
 import '../core/chess_model.dart';
@@ -91,6 +94,44 @@ class _HistoryPageState extends State<HistoryPage> {
     if (yes == true) await GameRecordService.clear();
   }
 
+  /// 导出单局棋谱 JSON 到剪贴板（可粘贴到备忘录/聊天窗口，另一环境导入恢复）
+  Future<void> _export(GameRecord record) async {
+    await Clipboard.setData(
+      ClipboardData(text: GameRecordService.exportText(record)),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('该局棋谱已导出到剪贴板，可粘贴保存或分享')),
+    );
+  }
+
+  /// 从剪贴板导入单局棋谱：非法文本零写入；同 id 已存在提示不重复导入
+  Future<void> _importFromClipboard() async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final record = clip?.text == null
+        ? null
+        : GameRecordService.parseExport(clip!.text!);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (record == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('剪贴板中不是本应用导出的棋谱文本')),
+      );
+      return;
+    }
+    final added = await GameRecordService.importRecord(record);
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          added
+              ? '导入成功：${record.modeLabel}（${record.moves.length} 手）'
+              : '该棋谱已存在，未重复导入',
+        ),
+      ),
+    );
+  }
+
   /// 难度中文文案映回枚举（存档续局用；人人局不走 AI，任意值均无影响）
   AIDifficulty _difficultyFromText(String t) => switch (t) {
     '简单' => AIDifficulty.easy,
@@ -165,6 +206,11 @@ class _HistoryPageState extends State<HistoryPage> {
                 onPressed: () => _resume(record),
               ),
             IconButton(
+              icon: const Icon(Icons.save_alt, color: Colors.brown),
+              tooltip: '导出棋谱',
+              onPressed: () => _export(record),
+            ),
+            IconButton(
               icon: const Icon(Icons.close, size: 20, color: Colors.brown),
               tooltip: '删除',
               onPressed: () => _confirmRemove(record),
@@ -194,6 +240,12 @@ class _HistoryPageState extends State<HistoryPage> {
       appBar: AppBar(
         title: const Text('历史对局'),
         actions: [
+          // 导入不依赖列表非空：空表也能粘贴恢复棋谱
+          IconButton(
+            icon: const Icon(Icons.content_paste),
+            tooltip: '从剪贴板导入棋谱',
+            onPressed: _importFromClipboard,
+          ),
           if (records.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.delete_sweep),

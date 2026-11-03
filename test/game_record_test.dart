@@ -8,6 +8,8 @@
 // 4. 回放重建等价性（核心验收）：初始快照 + 逐步 makeMove 重建的终盘，
 //    与原盘 encodePieceSnapshot 完全一致——普通与暗棋（含吃子/翻面）双模式。
 //    存档续局走同一重建路径，此组用例同时守护读档正确性。
+// 5. 单局导出/导入：exportText/parseExport 信封往返等价、非法文本与
+//    全量备份文本互斥拒绝、importRecord 插最前 + 同 id 去重 + 落盘。
 
 import 'dart:convert';
 
@@ -236,6 +238,54 @@ void main() {
       expectReplayEquivalent(board, init, moves);
       // 走子链上的红子经 makeMove 规则翻明，回放盘同样应为明棋
       expect(board.pieces[6][0]!.revealed, isTrue);
+    });
+  });
+
+  group('单局导出/导入', () {
+    test('exportText → parseExport 往返逐字段等价', () {
+      final text = GameRecordService.exportText(_makeRecord('e1'));
+      final back = GameRecordService.parseExport(text);
+      expect(back, isNotNull);
+      expect(back!.id, 'e1');
+      expect(back.time, DateTime(2026, 10, 9, 12, 30));
+      expect(back.winner, ChessColor.red);
+      expect(back.initialPieceData, hasLength(10 * 9 * 4));
+      expect(back.moves, _makeRecord('e1').moves);
+    });
+
+    test('非法文本与全量备份文本均被 parseExport 拒绝（互不误吃）', () {
+      expect(GameRecordService.parseExport('不是 JSON'), isNull);
+      expect(GameRecordService.parseExport('[1,2,3]'), isNull);
+      // 伪造信封缺 record 体
+      expect(
+        GameRecordService.parseExport(
+          '{"app":"chess_app","kind":"game_record"}',
+        ),
+        isNull,
+      );
+      // BackupService 全量备份文本（无 kind）不得被单局导入误吃
+      final backupStyle = jsonEncode({
+        'app': 'chess_app',
+        'format': 1,
+        'data': {'game_records': {'t': 's', 'v': '[]'}},
+      });
+      expect(GameRecordService.parseExport(backupStyle), isNull);
+    });
+
+    test('importRecord 插最前并落盘；同 id 重复导入跳过', () async {
+      await GameRecordService.append(_makeRecord('old'));
+      final foreign = GameRecordService.parseExport(
+        GameRecordService.exportText(_makeRecord('new1')),
+      )!;
+      expect(await GameRecordService.importRecord(foreign), isTrue);
+      expect(GameRecordService.records.map((r) => r.id), ['new1', 'old']);
+      // 同 id 再来一次：不写入不堆叠
+      expect(await GameRecordService.importRecord(foreign), isFalse);
+      expect(GameRecordService.records, hasLength(2));
+      // 持久化同步：重新读盘可见导入局
+      final prefs = await SharedPreferences.getInstance();
+      final list = jsonDecode(prefs.getString('game_records')!) as List;
+      expect(list[0]['id'], 'new1');
     });
   });
 }

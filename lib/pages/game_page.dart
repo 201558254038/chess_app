@@ -223,7 +223,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
   /// 检查游戏是否结束并弹出胜负对话框
   /// 判定顺序：将/帅被吃 → 暗棋自曝判定 → 将帅照面 → 绝杀/困毙
-  /// → 重复禁走裁断（掏空判负/判和）→ 60 半步无吃子判和
+  /// → 重复禁走裁断（掏空判负/判和）→ 60 回合（120 半步）无吃子判和
   void _checkGameOver() {
     // 残局走真实终局判定（不写对局记录、走专属结算弹窗）
     if (_isEndgame) {
@@ -271,29 +271,35 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
 
     // 4. 重复禁走裁断：行棋方全部着法被同形禁走掏空（被禁走掏空即判，
-    // 无兜底放行）——禁集含“落定即将军”着即长将犯方判负，
-    // 全为非将着则双方无犯不变作和
-    final oc = ChessAI.repetitionOutcome(
+    // 无兜底放行）——按犯方裁决：自身带将被禁不肯变即行棋方判负；
+    // 被将而解将着被禁即对家长将判负；全为非将着互摆则双方无犯不变作和
+    final verdict = ChessAI.repetitionVerdict(
       _board,
       _currentTurn,
       AppSettings.instance.perpetualCheckLimit,
     );
-    if (oc.exhausted) {
-      if (oc.hasCheckBan) {
-        final loser = _currentTurn == ChessColor.red ? '红方' : '黑方';
-        _showWinnerDialog(
-          _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red,
-          reason: '长将禁走不变，$loser判负！',
-        );
-      } else {
-        _showDrawDialog(reason: '重复局面双方不变作和');
-      }
+    if (verdict == RepetitionVerdict.moverLoss) {
+      final loser = _currentTurn == ChessColor.red ? '红方' : '黑方';
+      _showWinnerDialog(
+        _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red,
+        reason: '长将禁走不变，$loser判负！',
+      );
+      return;
+    }
+    if (verdict == RepetitionVerdict.opponentLoss) {
+      final breaker = _currentTurn == ChessColor.red ? '黑方' : '红方';
+      _showWinnerDialog(_currentTurn, reason: '长将禁走不变，$breaker判负！');
+      return;
+    }
+    if (verdict == RepetitionVerdict.draw) {
+      _showDrawDialog(reason: '重复局面双方不变作和');
       return;
     }
 
-    // 5. 60 半步无吃子保险丝：僵持死局强制判和
+    // 5. 60 回合无吃子保险丝（官方口径：双方各走一次计 1 回合，阈值
+    // 见 kDrawNoCapturePlies=120 半步）：僵持死局强制判和
     if (_board.noCapturePlies >= ChessBoard.kDrawNoCapturePlies) {
-      _showDrawDialog(reason: '连续 60 步无吃子，判和');
+      _showDrawDialog(reason: '连续 60 回合（120 手）无吃子，判和');
     }
   }
 
@@ -719,20 +725,26 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
     if (!_egOffBook) return;
-    // 重复禁走裁断：掏空且禁集含将→犯方判负（玩家被判负即挑战失败）；
-    // 全为非将着→不变作和，本局未通关
-    final oc = ChessAI.repetitionOutcome(
+    // 重复禁走裁断（口径同常规局）：自身带将被禁→犯方判负；
+    // 被将且解将被禁→长将者（犯方）判负；全非将→不变作和，本局未通关
+    final verdict = ChessAI.repetitionVerdict(
       _board,
       _currentTurn,
       AppSettings.instance.perpetualCheckLimit,
     );
-    if (oc.exhausted) {
+    if (verdict != RepetitionVerdict.playing) {
       _isGameOver = true;
-      if (oc.hasCheckBan) {
+      if (verdict == RepetitionVerdict.moverLoss) {
         final loserName = _currentTurn == ChessColor.red ? '红方' : '黑方';
         _showEndgameResult(
           win: _currentTurn != _egPlayerColor,
           note: '长将禁走不变，$loserName判负！',
+        );
+      } else if (verdict == RepetitionVerdict.opponentLoss) {
+        final breakerName = _currentTurn == ChessColor.red ? '黑方' : '红方';
+        _showEndgameResult(
+          win: _currentTurn == _egPlayerColor,
+          note: '长将禁走不变，$breakerName判负！',
         );
       } else {
         _showEndgameResult(win: false, note: '重复局面双方不变作和，本局未通关');

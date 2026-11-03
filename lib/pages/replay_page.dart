@@ -3,8 +3,11 @@
 // 前进/后退走 makeMove/undoMove 增量推进（吃子还原、暗棋翻面、走子动画
 // 全部复用对局页同一套机制）；棋盘只读不挂手势，防止回放中改局。
 // 步进控制：首着/上一步/下一步/末着 四键 + 滑杆拖拽任意跳步。
+// 右上角导出：把本局棋谱 JSON 写入剪贴板（与历史列表行内导出同格式，
+// 可在另一环境从历史页粘贴导入）。
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/chess_board.dart';
 import '../core/chess_model.dart';
@@ -80,6 +83,17 @@ class _ReplayPageState extends State<ReplayPage> {
     return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
   }
 
+  /// 导出本局棋谱 JSON 到剪贴板（与历史列表页行内导出同一服务方法）
+  Future<void> _export() async {
+    await Clipboard.setData(
+      ClipboardData(text: GameRecordService.exportText(widget.record)),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('该局棋谱已导出到剪贴板，可粘贴保存或分享')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // 存档局（winner 为空且非和棋）也能回放查看：展示"对局进行中"而非胜负行；
@@ -96,7 +110,16 @@ class _ReplayPageState extends State<ReplayPage> {
         : '${winner == ChessColor.red ? '红方' : '黑方'}获胜';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('对局回放')),
+      appBar: AppBar(
+        title: const Text('对局回放'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.save_alt),
+            tooltip: '导出棋谱',
+            onPressed: _export,
+          ),
+        ],
+      ),
       backgroundColor: const Color(0xFFF5E6C8),
       body: Column(
         children: [

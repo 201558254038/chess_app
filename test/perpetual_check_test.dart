@@ -13,7 +13,7 @@
 // - 断言 makeMove/undoMove 维护 _checkKeyHistory 与 _positionKeyHistory 等长、
 //   且第 4 次同形将军局面出现前，历史计数恰达阈值；
 // - 直调 ChessAI.repetitionOutcome 验证不同 limit 的判禁分界、非将互摆禁、
-//   掏空裁断字段（exhausted/hasCheckBan）与 60 回合无吃子时钟。
+//   掏空裁断字段（exhausted/hasCheckBan）与 60 回合（120 半步）无吃子时钟。
 
 import 'package:chess_app/core/chess_ai.dart';
 import 'package:chess_app/core/chess_board.dart';
@@ -345,8 +345,125 @@ void main() {
       expect(board.noCapturePlies, 1, reason: '悔棋同步回退计数');
     });
 
-    test('阈值常量为 60 半步', () {
-      expect(ChessBoard.kDrawNoCapturePlies, 60);
+    test('阈值为官方 60 整回合 = 120 半步（旧值 60 半步误把回合当半步计数，'
+        '会在长将循环成熟前提前判和——回归守护）', () {
+      expect(ChessBoard.kDrawNoCapturePlies, 120);
+    });
+  });
+
+  group('终局裁断 repetitionVerdict：被长将方应将反被禁→犯方（将军方）判负', () {
+    // 用户实录回归（2026-11-02 局 id 尾号 452，困难档人机）：黑车沿 8/9 列
+    // 循环照将、红帅唯一解将 8,5↔9,5 往返——四拍循环跑满两轮后，
+    // 红应将着先一步促第 3 次同形被禁→被掏空；旧口径只看禁集含将与否，
+    // 误判「重复局面双方不变作和」（长将者反而受益）。前 64 手重放：
+    // 末手黑车 (8,8)→(9,8) 照将落定，轮红走且被将。
+    const userRecord = <List<int>>[
+      [7,7,7,4], [0,7,2,6], [9,7,7,6], [0,8,0,7],
+      [9,1,7,2], [0,1,2,2], [9,8,8,8], [3,2,4,2],
+      [8,8,8,3], [0,2,2,4], [8,3,5,3], [2,7,4,7],
+      [6,6,5,6], [0,0,1,0], [6,2,5,2], [2,1,4,1],
+      [5,2,4,2], [2,4,4,2], [9,0,8,0], [1,0,1,2],
+      [8,0,8,3], [0,5,1,4], [7,1,8,1], [3,6,4,6],
+      [8,1,8,2], [0,6,2,4], [7,2,5,1], [2,6,4,5],
+      [5,3,5,5], [4,7,3,7], [5,6,4,6], [0,7,0,6],
+      [4,6,4,5], [0,6,7,6], [8,2,6,2], [3,7,3,6],
+      [8,3,8,5], [3,6,9,6], [9,5,8,4], [9,6,9,8],
+      [8,4,7,3], [7,6,9,6], [9,4,8,4], [9,6,9,3],
+      [4,5,4,6], [9,8,9,2], [6,2,2,2], [4,1,4,6],
+      [7,4,3,4], [4,6,4,4], [5,5,5,4], [1,2,2,2],
+      [5,4,4,4], [9,2,8,2], [8,5,7,5], [9,3,9,8],
+      [8,4,8,5], [9,8,8,8], [8,5,9,5], [8,8,9,8],
+      [9,5,8,5], [9,8,8,8], [8,5,9,5], [8,8,9,8],
+    ];
+
+    ChessBoard replayUserRecord() {
+      final board = ChessBoard();
+      for (final m in userRecord) {
+        board.makeMove(m[0], m[1], m[2], m[3]);
+      }
+      return board;
+    }
+
+    test('重放至末手：轮红走且被将，可走恰好 1 着（帅 9,5→8,5）', () {
+      final board = replayUserRecord();
+      expect(board.history.length, 64);
+      expect(board.isKingInCheck(ChessColor.red), isTrue);
+      final free = ChessAI.repetitionOutcome(board, ChessColor.red, 0);
+      expect(free.playable.length, 1, reason: '应将着唯一才能复现“单着被禁即掏空”');
+    });
+
+    test('第 3 次禁止档（limit=2）：红应将着被禁掏空且被将→判黑长将负，不再误判和', () {
+      final board = replayUserRecord();
+      // 旧数据形状：掏空 + 禁集不含将（应将着非将着）——旧口径据此误判和
+      final oc = ChessAI.repetitionOutcome(board, ChessColor.red, 2);
+      expect(oc.exhausted, isTrue);
+      expect(oc.hasCheckBan, isFalse);
+      // 新裁断：被将优先→犯方是对家（黑车长将）判负
+      expect(
+        ChessAI.repetitionVerdict(board, ChessColor.red, 2),
+        RepetitionVerdict.opponentLoss,
+        reason: '被长将方唯一应将着因重复被禁，应判将军方（黑）负而非和',
+      );
+    });
+
+    test('默认第 4 次禁止档（limit=3）：两轮循环未达阈，判和/判负均不触发', () {
+      final board = replayUserRecord();
+      expect(
+        ChessAI.repetitionVerdict(board, ChessColor.red, 3),
+        RepetitionVerdict.playing,
+      );
+    });
+
+    test('三裁断分支对齐：未掏空 playing／互摆无犯 draw', () {
+      // playing：红车照将循环盘轮红走——红被禁的是照将着但另有安静着
+      final loop = boardFromAscii([
+        '....k....',
+        '.........',
+        '.........',
+        '.........',
+        '...R.....',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.....K...',
+      ], ply: 40);
+      for (int round = 0; round < 3; round++) {
+        loop.makeMove(4, 3, 4, 4);
+        loop.makeMove(0, 4, 0, 3);
+        loop.makeMove(4, 4, 4, 3);
+        loop.makeMove(0, 3, 0, 4);
+      }
+      expect(
+        ChessAI.repetitionVerdict(loop, ChessColor.red, 3),
+        RepetitionVerdict.playing,
+        reason: '犯方尚可变着（安静着未被禁）则对局继续',
+      );
+
+      // draw：双方无将互摆掏空（非被将方），维持不变作和
+      final mutual = boardFromAscii([
+        '.....k...',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.....r...',
+        '....K....',
+      ], ply: 40);
+      for (int round = 0; round < 3; round++) {
+        mutual.makeMove(9, 4, 9, 3);
+        mutual.makeMove(0, 5, 1, 5);
+        mutual.makeMove(9, 3, 9, 4);
+        mutual.makeMove(1, 5, 0, 5);
+      }
+      expect(
+        ChessAI.repetitionVerdict(mutual, ChessColor.red, 3),
+        RepetitionVerdict.draw,
+        reason: '无人被将、禁集全为非将着：不变作和的旧口径保持',
+      );
     });
   });
 }
