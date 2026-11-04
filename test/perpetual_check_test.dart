@@ -351,12 +351,13 @@ void main() {
     });
   });
 
-  group('终局裁断 repetitionVerdict：被长将方应将反被禁→犯方（将军方）判负', () {
+  group('被将方应将豁免重复禁走：长将犯方是将军方，躲将者不应被禁', () {
     // 用户实录回归（2026-11-02 局 id 尾号 452，困难档人机）：黑车沿 8/9 列
-    // 循环照将、红帅唯一解将 8,5↔9,5 往返——四拍循环跑满两轮后，
-    // 红应将着先一步促第 3 次同形被禁→被掏空；旧口径只看禁集含将与否，
-    // 误判「重复局面双方不变作和」（长将者反而受益）。前 64 手重放：
-    // 末手黑车 (8,8)→(9,8) 照将落定，轮红走且被将。
+    // 循环照将、红帅被迫 8,5↔9,5 往返应将——旧口径不分犯方把“促重复的躲将着”
+    // 也判禁，红唯一解将被禁即被掏空（且没掏空时只是硬禁这一手、把红硬掰到坏格）。
+    // 修复：被将军一方的应将/躲将一律豁免判禁（用户 2026-11-04 亦实录红马长将逼
+    // 黑老将“回不去”被误禁）。长将压力改由将军方承担——其重复照将照常累计到阈值即禁。
+    // 前 64 手重放：末手黑车 (8,8)→(9,8) 照将落定，轮红走且被将、唯一解将 9,5→8,5。
     const userRecord = <List<int>>[
       [7,7,7,4], [0,7,2,6], [9,7,7,6], [0,8,0,7],
       [9,1,7,2], [0,1,2,2], [9,8,8,8], [3,2,4,2],
@@ -392,26 +393,53 @@ void main() {
       expect(free.playable.length, 1, reason: '应将着唯一才能复现“单着被禁即掏空”');
     });
 
-    test('第 3 次禁止档（limit=2）：红应将着被禁掏空且被将→判黑长将负，不再误判和', () {
+    test('红被将且唯一解将 9,5→8,5：豁免判禁、不被掏空、不触发终局裁断', () {
       final board = replayUserRecord();
-      // 旧数据形状：掏空 + 禁集不含将（应将着非将着）——旧口径据此误判和
-      final oc = ChessAI.repetitionOutcome(board, ChessColor.red, 2);
-      expect(oc.exhausted, isTrue);
-      expect(oc.hasCheckBan, isFalse);
-      // 新裁断：被将优先→犯方是对家（黑车长将）判负
-      expect(
-        ChessAI.repetitionVerdict(board, ChessColor.red, 2),
-        RepetitionVerdict.opponentLoss,
-        reason: '被长将方唯一应将着因重复被禁，应判将军方（黑）负而非和',
-      );
+      // 被将方豁免：无论默认档(3)还是最严档(2)，红唯一应将着都不被判禁
+      for (final lim in const [3, 2]) {
+        expect(
+          ChessAI.isMoveBanned(board, 9, 5, 8, 5, ChessColor.red, lim),
+          isFalse,
+          reason: 'limit=$lim：被将方躲将不应被禁（修复前此处会被硬禁）',
+        );
+        final oc = ChessAI.repetitionOutcome(board, ChessColor.red, lim);
+        expect(oc.exhausted, isFalse, reason: '被将方不应被禁走掏空');
+        expect(
+          ChessAI.repetitionVerdict(board, ChessColor.red, lim),
+          RepetitionVerdict.playing,
+          reason: '被将方豁免→不触发和棋/判负裁断',
+        );
+      }
     });
 
-    test('默认第 4 次禁止档（limit=3）：两轮循环未达阈，判和/判负均不触发', () {
-      final board = replayUserRecord();
-      expect(
-        ChessAI.repetitionVerdict(board, ChessColor.red, 3),
-        RepetitionVerdict.playing,
-      );
+    test('犯方仍受约束：未被将的将军方重复照将落定同形照常被判禁', () {
+      // 四拍循环跑满 3 轮回到红走：红车 (4,3)→(4,4) 促第 4 次“黑被将”同形，
+      // 红为将军方未被将、不享豁免 → 该照将着应被禁（逼犯方变着）
+      final loop = boardFromAscii([
+        '....k....',
+        '.........',
+        '.........',
+        '.........',
+        '...R.....',
+        '.........',
+        '.........',
+        '.........',
+        '.........',
+        '.....K...',
+      ], ply: 40);
+      for (int round = 0; round < 3; round++) {
+        loop.makeMove(4, 3, 4, 4);
+        loop.makeMove(0, 4, 0, 3);
+        loop.makeMove(4, 4, 4, 3);
+        loop.makeMove(0, 3, 0, 4);
+      }
+      expect(loop.isKingInCheck(ChessColor.red), isFalse,
+          reason: '红为将军方、未被将，不享受豁免');
+      final oc = ChessAI.repetitionOutcome(loop, ChessColor.red, 3);
+      expect(_hasMoveAt(oc.playable, 4, 3, 4, 4), isFalse,
+          reason: '红重复照将着应被禁');
+      expect(oc.hasCheckBan, isTrue,
+          reason: '禁集含落定即将军着，犯方掏空时据此判负');
     });
 
     test('三裁断分支对齐：未掏空 playing／互摆无犯 draw', () {

@@ -270,9 +270,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
 
-    // 4. 重复禁走裁断：行棋方全部着法被同形禁走掏空（被禁走掏空即判，
-    // 无兜底放行）——按犯方裁决：自身带将被禁不肯变即行棋方判负；
-    // 被将而解将着被禁即对家长将判负；全为非将着互摆则双方无犯不变作和
+    // 4. 重复禁走裁断：未被将的行棋方全部着法被同形禁走掏空（被禁走掏空即判，
+    // 无兜底放行）——被将方应将豁免、不会走到这里；掏空者按禁集含将与否裁决：
+    // 含将即循环带将变不出→行棋方（长将犯方）判负；全为非将着互摆→双方无犯不变作和
     final verdict = ChessAI.repetitionVerdict(
       _board,
       _currentTurn,
@@ -284,11 +284,6 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _currentTurn == ChessColor.red ? ChessColor.black : ChessColor.red,
         reason: '长将禁走不变，$loser判负！',
       );
-      return;
-    }
-    if (verdict == RepetitionVerdict.opponentLoss) {
-      final breaker = _currentTurn == ChessColor.red ? '黑方' : '红方';
-      _showWinnerDialog(_currentTurn, reason: '长将禁走不变，$breaker判负！');
       return;
     }
     if (verdict == RepetitionVerdict.draw) {
@@ -725,8 +720,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
     if (!_egOffBook) return;
-    // 重复禁走裁断（口径同常规局）：自身带将被禁→犯方判负；
-    // 被将且解将被禁→长将者（犯方）判负；全非将→不变作和，本局未通关
+    // 重复禁走裁断（口径同常规局）：被将方应将豁免、不在此裁；未被将的行棋方
+    // 被掏空时——禁集含将→循环带将变不出，行棋方（犯方）判负；全非将→不变作和，本局未通关
     final verdict = ChessAI.repetitionVerdict(
       _board,
       _currentTurn,
@@ -739,12 +734,6 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _showEndgameResult(
           win: _currentTurn != _egPlayerColor,
           note: '长将禁走不变，$loserName判负！',
-        );
-      } else if (verdict == RepetitionVerdict.opponentLoss) {
-        final breakerName = _currentTurn == ChessColor.red ? '黑方' : '红方';
-        _showEndgameResult(
-          win: _currentTurn == _egPlayerColor,
-          note: '长将禁走不变，$breakerName判负！',
         );
       } else {
         _showEndgameResult(win: false, note: '重复局面双方不变作和，本局未通关');
