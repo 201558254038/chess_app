@@ -19,6 +19,7 @@ import 'chess_ai.dart';
 import 'chess_board.dart';
 import 'chess_model.dart';
 import 'endgame_codec.dart';
+import 'move_notation.dart';
 
 /// 单步棋的质量评级：按实际着与引擎最佳着的分差（损失，厘兵量级）分档。
 enum MoveQuality {
@@ -57,6 +58,8 @@ class MoveEval {
   final ChessColor mover; // 本步行棋方
   final String actualIccs; // 玩家实际着的（ICCS，如 "h2e2"）
   final String? bestIccs; // 引擎推荐最佳着（无合法着的终局为 null）
+  final String actualCn; // 玩家实际着的中文记谱（如 "炮二平五"，异常时为空串）
+  final String? bestCn; // 引擎推荐最佳着的中文记谱（无推荐着时为 null）
   final int scoreBefore; // 走子前本步走子方视角最佳分（厘兵/杀分）
   final int scoreAfter; // 走子后（对家最优应着）换算回走子方视角的分
   final int loss; // 损失 = scoreBefore - scoreAfter（非负）
@@ -67,6 +70,8 @@ class MoveEval {
     required this.mover,
     required this.actualIccs,
     required this.bestIccs,
+    required this.actualCn,
+    required this.bestCn,
     required this.scoreBefore,
     required this.scoreAfter,
     required this.loss,
@@ -161,6 +166,9 @@ class MoveAnalyzer {
     final positionScores = List<int>.filled(total + 1, 0);
     final bestMoves = List<Move?>.filled(total + 1, null);
     final moverOf = List<ChessColor>.filled(total + 1, ChessColor.red);
+    // 逐步中文记谱：须在“走子前局面”上算，故在第一循环 makeMove 之前捕获
+    final actualCn = List<String>.filled(total, '');
+    final bestCn = List<String?>.filled(total, null);
 
     for (int i = 0; i <= total; i++) {
       // 定行棋方：未到终局时取本步起点棋子阵营（真实合法着，起点必有子）；
@@ -191,6 +199,13 @@ class MoveAnalyzer {
       // 推进到下一局面（末位不再推进）
       if (i < total) {
         final m = moves[i];
+        // 记谱于走子前局面（此刻 board 尚为第 i 步起点）：实际着 + 引擎最佳着
+        actualCn[i] = chineseNotation(
+          board,
+          Move(from: Point<int>(m[0], m[1]), to: Point<int>(m[2], m[3])),
+        );
+        final b = a.bestMove;
+        if (b != null) bestCn[i] = chineseNotation(board, b);
         board.makeMove(m[0], m[1], m[2], m[3]);
       }
     }
@@ -228,6 +243,8 @@ class MoveAnalyzer {
           mover: mover,
           actualIccs: actualIccs,
           bestIccs: bestIccs,
+          actualCn: actualCn[i],
+          bestCn: bestCn[i],
           scoreBefore: scoreBefore,
           scoreAfter: scoreAfter,
           loss: loss,

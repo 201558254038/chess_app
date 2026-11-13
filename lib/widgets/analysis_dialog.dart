@@ -336,13 +336,13 @@ class _MoveRow extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Text(
-            eval.actualIccs.toUpperCase(),
+            _displayMove(eval.actualCn, eval.actualIccs),
             style: TextStyle(color: sideColor, fontWeight: FontWeight.w600),
           ),
           const Spacer(),
           if (!eval.isExactBest && eval.bestIccs != null)
             Text(
-              '推荐 ${eval.bestIccs!.toUpperCase()}',
+              '推荐 ${_displayMove(eval.bestCn ?? '', eval.bestIccs!)}',
               style: TextStyle(color: Colors.blueGrey.shade700, fontSize: 12),
             ),
           const SizedBox(width: 8),
@@ -369,4 +369,8 @@ class _MoveRow extends StatelessWidget {
     if (loss >= 900) return '-${(loss / 100).toStringAsFixed(1)}';
     return '-$loss';
   }
+
+  /// 优先中文记谱，为空（异常局面）时回退 ICCS 大写
+  String _displayMove(String cn, String iccs) =>
+      cn.isNotEmpty ? cn : iccs.toUpperCase();
 }

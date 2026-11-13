@@ -163,7 +163,9 @@ class _ReplayPageState extends State<ReplayPage> {
         ),
         if (!ev.isExactBest && ev.bestIccs != null)
           Text(
-            '推荐 ${ev.bestIccs!.toUpperCase()}',
+            '推荐 ${(ev.bestCn != null && ev.bestCn!.isNotEmpty)
+                ? ev.bestCn!
+                : ev.bestIccs!.toUpperCase()}',
             style: TextStyle(fontSize: 13, color: Colors.blueGrey.shade700),
           ),
       ],

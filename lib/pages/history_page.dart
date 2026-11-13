@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import '../core/chess_ai.dart'; // AIDifficulty（存档续局需把难度文案映回枚举）
 import '../core/chess_model.dart';
 import '../services/game_record_service.dart';
+import '../widgets/analysis_dialog.dart';
 import 'game_page.dart';
 import 'replay_page.dart';
 
@@ -154,6 +155,26 @@ class _HistoryPageState extends State<HistoryPage> {
     );
   }
 
+  /// 复盘任意一局：调起分析弹窗，完成后“在棋盘上复盘”直跳回放页（携分析结果）。
+  /// 暗棋不做复盘（评估会泄露暗子、走法非确定），与对局页入口一致。
+  void _review(GameRecord record) {
+    AnalysisDialog.show(
+      context,
+      mode: record.mode,
+      initialPieceData: record.initialPieceData,
+      moves: record.moves,
+      resultTitle: '${record.resultLabel}（${record.reason}）',
+      onOpenBoard: (analysis) {
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ReplayPage(record: record, analysis: analysis),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildTile(GameRecord record) {
     // 结果配色：存档/和棋→棕；人机局按玩家胜(绿)/负(红)；人人局按胜方子色
     final winColor = record.inProgress || record.isDraw
@@ -205,6 +226,13 @@ class _HistoryPageState extends State<HistoryPage> {
                 icon: const Icon(Icons.play_arrow, color: Colors.green),
                 tooltip: '继续对局',
                 onPressed: () => _resume(record),
+              ),
+            // 复盘入口：已终局的普通局可逐步复盘（暗棋/存档局不显）
+            if (!record.inProgress && record.mode != GameMode.dark)
+              IconButton(
+                icon: const Icon(Icons.insights_outlined, color: Colors.blueGrey),
+                tooltip: '复盘分析',
+                onPressed: () => _review(record),
               ),
             IconButton(
               icon: const Icon(Icons.save_alt, color: Colors.brown),
