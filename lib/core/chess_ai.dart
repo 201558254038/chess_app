@@ -495,6 +495,66 @@ class ChessAI {
     return best ?? allMoves.first;
   }
 
+  /// 定深静态分析入口（供复盘 [MoveAnalyzer] 调用，非对局走子）：
+  /// 从深度 1 迭代加深到 [maxDepth]（[timeLimitMs]>0 时作硬超时兜底，
+  /// 超时采用已完成的最深层结果），返回 [PositionAnalysis]——该局面
+  /// [mover]（行棋方）视角的最佳分值 + 最佳着法。
+  /// 与 [getBestMoveTimed] 的三处关键区别：
+  ///   1. 不开根节点随机抖动（不传 rng）——复盘需确定、可复现的评估；
+  ///   2. 保留并返回分值——复盘据此计算每步损失；
+  ///   3. 不做候选池随机选择——同分并列取首个即可，推荐招只求其一并给分。
+  /// 分值口径与引擎评估一致：正数表示 [mover] 占优；[mover] 已无合法着
+  /// （被绝杀/困毙的终局）时直接返回 -mateScore，复盘据此算出致负一步的巨大损失
+  static PositionAnalysis analyzePosition(
+    ChessBoard board,
+    ChessColor mover, {
+    required int maxDepth,
+    int timeLimitMs = 0,
+    int repeatLimit = kRepeatLimitDefault,
+  }) {
+    // 复用对局同源的重复禁走过滤：复盘局面若沿用真实着序列，同形禁着的
+    // 剔除口径须与对局一致，否则“最佳分”会与玩家当时可选项不符
+    final allMoves = repetitionOutcome(board, mover, repeatLimit).playable;
+    if (allMoves.isEmpty) {
+      return const PositionAnalysis(bestMove: null, score: -mateScore, depth: 0);
+    }
+
+    // 独立建表：每次分析自成一次完整搜索，与对局走子的表互不污染
+    _searchWatch = timeLimitMs > 0 ? (Stopwatch()..start()) : null;
+    _timeBudgetMs = timeLimitMs;
+    _timeUp = false;
+    _tt = useTT ? <int, _TTEntry>{} : null;
+    _killers = List.generate(64, (_) => List<Move?>.filled(2, null));
+    _history = List.generate(7, (_) => List<int>.filled(90, 0));
+    _nodesSearched = 0;
+    _logSink = null; // 复盘不收集走子日志
+
+    Move? best;
+    int bestScore = -9999999;
+    int reached = 0;
+    try {
+      for (int depth = 1; depth <= maxDepth; depth++) {
+        // 第一层永不超时；其后预算耗尽即采用上一层结果
+        if (depth > 1 && _isTimeUp()) break;
+        final scored = _searchRoot(board, mover, allMoves, depth);
+        if (scored == null) break; // 本层超时作废，沿用已完成的更浅层
+        best = scored.first.move;
+        bestScore = scored.first.score;
+        reached = depth;
+        if (bestScore >= mateScore - 100) break; // 已锁定必胜杀法，无需加深
+      }
+    } finally {
+      _timeBudgetMs = 0;
+      _searchWatch = null;
+      _timeUp = false;
+      _tt = null;
+      _killers = null;
+      _history = null;
+      _logSink = null;
+    }
+    return PositionAnalysis(bestMove: best, score: bestScore, depth: reached);
+  }
+
   /// 根节点整层评分：对每个合法走法做独立全窗口搜索并记录精确分，
   /// 按分数降序排列后，返回与最高分同分的最佳走法池（至少含 1 个）；
   /// 开局阶段传入 rng 时每着叠加固定随机抖动，用运气打破确定性开局；
@@ -1846,4 +1906,21 @@ enum RepetitionVerdict {
 
   /// 行棋方未被将、禁集全为非将着：双方互摆无犯，不变作和
   draw,
+}
+
+/// 定深分析结果（见 [ChessAI.analyzePosition]）：
+/// 某局面下行棋方（mover）视角的最佳分值与最佳着法。
+/// [score] 口径与引擎评估一致（正为 mover 有利，杀分用 ±mateScore 基准）；
+/// [bestMove] 为该分值对应的推荐着（mover 无合法着时为 null）；
+/// [depth] 为实际完成的最深迭代层（超时兜底时可能小于请求的 maxDepth）
+class PositionAnalysis {
+  final Move? bestMove;
+  final int score;
+  final int depth;
+
+  const PositionAnalysis({
+    required this.bestMove,
+    required this.score,
+    required this.depth,
+  });
 }

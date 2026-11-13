@@ -8,6 +8,7 @@ import '../core/chess_model.dart';
 import 'board_metrics.dart';
 import 'chess_grid_painter.dart';
 import 'chess_piece_widget.dart';
+import 'review_overlay.dart';
 
 /// 棋子飞行时长：随归一化距离（0..1）缩放，短途轻快、长途舒展，
 /// 根治"兵拱一步也飞 400ms"的黏滞感。_ArcMover 与尸体驻留共用同一公式
@@ -20,6 +21,7 @@ class ChessBoardWidget extends StatefulWidget {
   final List<Point<int>> legalMoves;
   final bool flip; // 是否 180° 翻转视角（玩家执黑时让自己的子始终在下方）
   final Move? hintMove; // 支招高亮：推荐走法的起点/终点标记（仅对局页传入，默认无）
+  final ReviewOverlay? review; // 复盘叠加层：推荐着箭头 + 评级角标（仅回放复盘模式传入）
 
   const ChessBoardWidget({
     super.key,
@@ -28,6 +30,7 @@ class ChessBoardWidget extends StatefulWidget {
     required this.legalMoves,
     this.flip = false,
     this.hintMove,
+    this.review,
   });
 
   @override
@@ -45,6 +48,8 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
   bool get flip => widget.flip;
 
   Move? get hintMove => widget.hintMove;
+
+  ReviewOverlay? get review => widget.review;
 
   // 被吃子尸体：攻击方抛物线飞行期间目标格不能空着，
   // 尸体原地驻留到飞行结束，再淡出收尸（时长与 _ArcMover 同公式联动）
@@ -142,6 +147,21 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                 ..._buildEatenPieces(px, py, cw, ch, pieceRadius),
               // 支招标记画在最上层：起点套环、终点圆点，浮于棋子之上
               ..._buildHintMarkers(px, py, cw, ch, pieceRadius),
+              // 复盘叠加层（推荐着箭头 + 评级角标）画在最顶层，忽略手势
+              if (review != null && !review!.isEmpty)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      size: size,
+                      painter: ReviewPainter(
+                        overlay: review!,
+                        flip: flip,
+                        metrics: metrics,
+                        radius: pieceRadius,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         );

@@ -6,19 +6,29 @@
 // 右上角导出：把本局棋谱 JSON 写入剪贴板（与历史列表行内导出同格式，
 // 可在另一环境从历史页粘贴导入）。
 
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/chess_ai.dart';
 import '../core/chess_board.dart';
 import '../core/chess_model.dart';
+import '../core/endgame_codec.dart';
+import '../core/move_analyzer.dart';
 import '../services/game_record_service.dart';
 import '../widgets/chess_board_widget.dart';
+import '../widgets/review_overlay.dart';
 
 /// 历史对局回放页面
 class ReplayPage extends StatefulWidget {
   final GameRecord record; // 待回放的对局记录
 
-  const ReplayPage({super.key, required this.record});
+  /// 复盘分析结果（非 null 则进入“复盘叠加”模式：推荐着箭头 +
+  /// 评级角标 + 底部时间轴）；与 record 同源，由分析弹窗/页传入
+  final GameAnalysis? analysis;
+
+  const ReplayPage({super.key, required this.record, this.analysis});
 
   @override
   State<ReplayPage> createState() => _ReplayPageState();
@@ -27,6 +37,37 @@ class ReplayPage extends StatefulWidget {
 class _ReplayPageState extends State<ReplayPage> {
   late final ChessBoard _board; // 回放专用盘（起点=初始快照，随步进增删）
   int _step = 0; // 已回放步数（0 = 初始局面）
+
+  /// 是否处于复盘叠加模式（携入了分析结果）
+  bool get _reviewMode => widget.analysis != null;
+
+  /// 当前手对应的分析结果（第 1 手→analysis.moves[0]；第 0 手无）
+  MoveEval? get _curEval {
+    final a = widget.analysis;
+    if (a == null || _step == 0 || _step > a.moves.length) return null;
+    return a.moves[_step - 1];
+  }
+
+  /// 据当前手分析结果组装棋盘叠加层：
+  /// - 推荐着箭头：仅当本步不是“等同最佳”时画（否则箭头与实际着重合、多余）；
+  /// - 评级角标：画在本步实际着落点，颜色取评级色、文字为评级单字。
+  ReviewOverlay? _buildOverlay() {
+    final ev = _curEval;
+    final a = widget.analysis;
+    if (ev == null || a == null) return null;
+    final mv = widget.record.moves[_step - 1];
+    final best =
+        (!ev.isExactBest && ev.bestIccs != null)
+        ? iccsToMove(ev.bestIccs!)
+        : null;
+    return ReviewOverlay(
+      bestMove: best,
+      arrowColor: qualityColor(ev.quality),
+      badgeAt: Point<int>(mv[2], mv[3]),
+      badgeText: qualityBadge(ev.quality),
+      badgeColor: qualityColor(ev.quality),
+    );
+  }
 
   /// 回放视角：与人机对局时玩家视角一致（执黑则 180° 翻转）
   bool get _flipped =>
@@ -81,6 +122,96 @@ class _ReplayPageState extends State<ReplayPage> {
   String _fmtTime(DateTime d) {
     String two(int v) => v.toString().padLeft(2, '0');
     return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  /// 复盘当前步的附加信息行：评级徽章 + 损失 + 推荐着（ICCS）；
+  /// 第 0 手（初始局面）提示可点色块跳转
+  Widget _buildReviewInfo() {
+    final ev = _curEval;
+    if (ev == null) {
+      return Text(
+        '点击下方色块跳转任意一步',
+        style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+      );
+    }
+    final lossText = ev.loss >= ChessAI.mateScore - 1000
+        ? '致负'
+        : '${ev.loss}';
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: qualityColor(ev.quality).withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            qualityLabel(ev.quality),
+            style: TextStyle(
+              color: qualityColor(ev.quality),
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+            ),
+          ),
+        ),
+        Text(
+          '损失 $lossText',
+          style: TextStyle(fontSize: 13, color: Colors.brown.shade800),
+        ),
+        if (!ev.isExactBest && ev.bestIccs != null)
+          Text(
+            '推荐 ${ev.bestIccs!.toUpperCase()}',
+            style: TextStyle(fontSize: 13, color: Colors.blueGrey.shade700),
+          ),
+      ],
+    );
+  }
+
+  /// 底部时间轴：每步一个小色块（按评级着色、红实黑半透明区分先进），
+  /// 当前步加粗描边且加高，点击跳步；翻转视角时轴序同步反向
+  Widget _buildTimeline() {
+    final a = widget.analysis;
+    if (a == null || a.moves.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      height: 24,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        reverse: _flipped,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            for (int i = 0; i < a.moves.length; i++) _timelineBlock(a.moves[i], i),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _timelineBlock(MoveEval ev, int i) {
+    final isCur = _step == i + 1;
+    final isRed = ev.mover == ChessColor.red;
+    final c = qualityColor(ev.quality);
+    return GestureDetector(
+      onTap: () => _goTo(i + 1),
+      child: Container(
+        width: 13,
+        height: isCur ? 22 : 15,
+        margin: const EdgeInsets.symmetric(horizontal: 1),
+        decoration: BoxDecoration(
+          color: c.withValues(alpha: isRed ? 1.0 : 0.5),
+          borderRadius: BorderRadius.circular(2),
+          border: Border.all(
+            color: isCur
+                ? Colors.brown.shade900
+                : (isRed ? Colors.red.shade300 : Colors.grey.shade500),
+            width: isCur ? 2.0 : 0.6,
+          ),
+        ),
+      ),
+    );
   }
 
   /// 导出本局棋谱 JSON 到剪贴板（与历史列表页行内导出同一服务方法）
@@ -174,6 +305,7 @@ class _ReplayPageState extends State<ReplayPage> {
                     selectedPoint: null,
                     legalMoves: const [],
                     flip: _flipped,
+                    review: _buildOverlay(),
                   ),
                 ),
               ),
@@ -185,6 +317,13 @@ class _ReplayPageState extends State<ReplayPage> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Column(
               children: [
+                // 复盘模式：时间轴（点击跳步）+ 当前步评级信息
+                if (_reviewMode) _buildTimeline(),
+                if (_reviewMode) ...[
+                  const SizedBox(height: 4),
+                  _buildReviewInfo(),
+                  const SizedBox(height: 4),
+                ],
                 Text(
                   _stepCaption,
                   style: TextStyle(fontSize: 14, color: Colors.brown.shade800),

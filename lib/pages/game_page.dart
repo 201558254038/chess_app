@@ -17,9 +17,11 @@ import '../services/game_record_service.dart';
 import '../services/settings_service.dart';
 import '../services/sound_service.dart';
 import '../widgets/ai_log_sheet.dart';
+import '../widgets/analysis_dialog.dart';
 import '../widgets/board_metrics.dart';
 import '../widgets/chess_board_widget.dart';
 import '../widgets/eval_bar.dart';
+import 'replay_page.dart';
 
 /// 残局正解线一步完整台阶：该决策点选项集、玩家正解着、对手棋谱应着
 /// （杀着落在变着树叶节点时无应着）；悔棋直接还原 options，天然支持分支回退
@@ -79,6 +81,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
       AppSettings.instance.evalBarDefaultOpen; // 初始展开态跟随设置项（默认收起）
   Move? _hintMove; // 支招高亮（推荐走法起/终点），棋盘一变即清零
   bool _isHintThinking = false; // 支招搜索进行中（按钮转圈与防重复触发）
+
+  /// 本局刚写入历史对局的记录（终局时缓存，供“复盘→在棋盘上复盘”
+  /// 跳转回放页作为数据源；与历史页打开同一局完全同源）
+  GameRecord? _lastRecord;
 
   /// 玩家执子颜色与 AI 执子颜色：AI 恒为玩家对侧，红方始终先行
   /// 残局模式下玩家恒为题面先行方（_egPlayerColor），AI 接管时执其对侧
@@ -332,7 +338,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// [winner] 获胜方颜色，[reason] 胜利原因说明
   void _showWinnerDialog(ChessColor winner, {required String reason}) {
     _isGameOver = true;
-    _saveGameRecord(winner, reason); // 终局自动写入历史对局记录
+    _lastRecord = _saveGameRecord(winner, reason); // 终局写入历史并缓存供复盘跳转
     // 根据模式显示不同的胜利文案（人机模式按 AI 侧标注 AI/你）
     String winnerText;
     if (widget.isPvP) {
@@ -390,6 +396,14 @@ class _ChessGamePageState extends State<ChessGamePage> {
         ),
         actionsAlignment: MainAxisAlignment.center,
         actions: [
+          if (!_board.isDarkMode)
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                _reviewAnalysis(winnerText);
+              },
+              child: const Text('复盘分析'),
+            ),
           ElevatedButton(
             onPressed: () {
               Navigator.of(context).pop();
@@ -406,7 +420,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 右上角×仅关窗回棋盘（终局态保留，可悔棋复活），与胜负结算窗同构
   void _showDrawDialog({required String reason}) {
     _isGameOver = true;
-    _saveGameRecord(null, reason, isDraw: true); // 和棋终局写入历史记录
+    _lastRecord = _saveGameRecord(null, reason, isDraw: true); // 和棋写历史并缓存供复盘
 
     showDialog(
       context: context,
@@ -448,6 +462,14 @@ class _ChessGamePageState extends State<ChessGamePage> {
         ),
         actionsAlignment: MainAxisAlignment.center,
         actions: [
+          if (!_board.isDarkMode)
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                _reviewAnalysis('和棋');
+              },
+              child: const Text('复盘分析'),
+            ),
           ElevatedButton(
             onPressed: () {
               Navigator.of(context).pop();
@@ -457,6 +479,36 @@ class _ChessGamePageState extends State<ChessGamePage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// 复盘分析：关闭结算窗后弹出引擎分析弹窗（仅非暗棋局提供——暗棋评估
+  /// 会泄露暗子真实子力、且暗子走法非确定，分析无意义）。
+  /// 走子序列与起点快照取自当前终局态的 _board.history / _initialPieceData，
+  /// 与历史存档、回放完全同源
+  void _reviewAnalysis(String resultTitle) {
+    final record = _lastRecord;
+    AnalysisDialog.show(
+      context,
+      mode: _board.mode,
+      initialPieceData: _initialPieceData,
+      moves: [
+        for (final r in _board.history)
+          [r.move.from.x, r.move.from.y, r.move.to.x, r.move.to.y],
+      ],
+      resultTitle: resultTitle,
+      // 分析完成后“在棋盘上复盘”：带已算好的分析结果跳转回放页（无需重算）
+      onOpenBoard: record == null
+          ? null
+          : (analysis) {
+              if (!mounted) return;
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      ReplayPage(record: record, analysis: analysis),
+                ),
+              );
+            },
     );
   }
 
@@ -1303,26 +1355,31 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 将本局写入历史记录：走子序列取自 history（已是含悔棋后的真实路径），
   /// 起点用开局瞬间固化的快照，回放时逐步 makeMove 即可确定性重现全程。
   /// 和棋终局传 [winner]=null 且 [isDraw]=true（区分于存档局的 winner=null）
-  void _saveGameRecord(ChessColor? winner, String reason, {bool isDraw = false}) {
+  /// 返回构造的记录（调用方缓存后可直接传给回放页复盘）
+  GameRecord _saveGameRecord(
+    ChessColor? winner,
+    String reason, {
+    bool isDraw = false,
+  }) {
     final now = DateTime.now();
-    GameRecordService.append(
-      GameRecord(
-        id: now.microsecondsSinceEpoch.toString(),
-        time: now,
-        mode: _board.mode,
-        isPvP: widget.isPvP,
-        difficultyText: widget.isPvP ? '' : _getDifficultyText(),
-        humanColor: _humanColor,
-        winner: winner,
-        isDraw: isDraw,
-        reason: reason,
-        initialPieceData: _initialPieceData,
-        moves: [
-          for (final r in _board.history)
-            [r.move.from.x, r.move.from.y, r.move.to.x, r.move.to.y],
-        ],
-      ),
+    final record = GameRecord(
+      id: now.microsecondsSinceEpoch.toString(),
+      time: now,
+      mode: _board.mode,
+      isPvP: widget.isPvP,
+      difficultyText: widget.isPvP ? '' : _getDifficultyText(),
+      humanColor: _humanColor,
+      winner: winner,
+      isDraw: isDraw,
+      reason: reason,
+      initialPieceData: _initialPieceData,
+      moves: [
+        for (final r in _board.history)
+          [r.move.from.x, r.move.from.y, r.move.to.x, r.move.to.y],
+      ],
     );
+    GameRecordService.append(record);
+    return record;
   }
 
   /// 支招：用 AI 引擎搜索当前行方推荐一手，仅高亮盘面不代走。
