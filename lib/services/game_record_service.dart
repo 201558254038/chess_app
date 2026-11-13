@@ -59,6 +59,20 @@ class GameRecord {
   /// 和棋局 winner 同为 null，靠 isDraw 排除，避免被当成可续战存档
   bool get inProgress => winner == null && !isDraw;
 
+  /// 胜负结果标签（列表/回放页主标题共用）：
+  /// - 存档局："对局中"；和棋："和棋"；
+  /// - 人人局按胜方棋子色（红方胜/黑方胜），因双方皆为人，无玩家视角；
+  /// - 人机局换算为玩家视角（玩家胜/电脑负→胜负一目了然），
+  ///   仅凭"红方胜"看不出坐对面的是你还是 AI，故按 winner 是否等于
+  ///   humanColor 判定"玩家胜"还是"电脑胜"。
+  String get resultLabel {
+    if (inProgress) return '对局中';
+    if (isDraw) return '和棋';
+    final w = winner!;
+    if (isPvP) return w == ChessColor.red ? '红方胜' : '黑方胜';
+    return w == humanColor ? '玩家胜' : '电脑胜';
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'time': time.toIso8601String(),

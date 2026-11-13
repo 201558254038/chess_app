@@ -155,16 +155,17 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   Widget _buildTile(GameRecord record) {
-    final winColor = switch (record.winner) {
-      ChessColor.red => Colors.red,
-      ChessColor.black => Colors.black,
-      null => Colors.brown.shade700,
-    };
+    // 结果配色：存档/和棋→棕；人机局按玩家胜(绿)/负(红)；人人局按胜方子色
+    final winColor = record.inProgress || record.isDraw
+        ? Colors.brown.shade700
+        : !record.isPvP
+        ? (record.winner == record.humanColor
+              ? Colors.green.shade700
+              : Colors.red.shade700)
+        : (record.winner == ChessColor.red ? Colors.red : Colors.black);
     final titleText = record.inProgress
         ? '进行中的存档'
-        : record.isDraw
-        ? '和棋（${record.reason}）'
-        : '${record.winner == ChessColor.red ? '红方' : '黑方'}胜（${record.reason}）';
+        : '${record.resultLabel}（${record.reason}）';
 
     return Dismissible(
       key: ValueKey(record.id),

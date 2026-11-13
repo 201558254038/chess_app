@@ -228,17 +228,18 @@ class _ReplayPageState extends State<ReplayPage> {
   @override
   Widget build(BuildContext context) {
     // 存档局（winner 为空且非和棋）也能回放查看：展示"对局进行中"而非胜负行；
-    // 和棋局 winner 同为空但 isDraw 置真，展示"和棋（原因）"
-    final winner = widget.record.winner;
-    final isDraw = widget.record.isDraw;
-    final winColor = winner == null
+    // 和棋/胜负文案与列表同源，统一走 record.resultLabel（人机局换算玩家视角）
+    final record = widget.record;
+    final winColor = record.inProgress || record.isDraw
         ? Colors.brown
-        : (winner == ChessColor.red ? Colors.red : Colors.black);
-    final winnerText = isDraw
-        ? '和棋'
-        : winner == null
+        : !record.isPvP
+        ? (record.winner == record.humanColor
+              ? Colors.green.shade700
+              : Colors.red.shade700)
+        : (record.winner == ChessColor.red ? Colors.red : Colors.black);
+    final winnerText = record.inProgress
         ? '对局进行中（存档）'
-        : '${winner == ChessColor.red ? '红方' : '黑方'}获胜';
+        : '${record.resultLabel}（${record.reason}）';
 
     return Scaffold(
       appBar: AppBar(
@@ -276,9 +277,7 @@ class _ReplayPageState extends State<ReplayPage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  widget.record.inProgress
-                      ? winnerText
-                      : '$winnerText（${widget.record.reason}）',
+                  winnerText,
                   style: TextStyle(fontSize: 13, color: winColor),
                 ),
               ],
