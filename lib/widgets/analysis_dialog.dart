@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../core/chess_ai.dart';
 import '../core/chess_model.dart';
 import '../core/move_analyzer.dart';
+import '../services/analysis_service.dart';
 import '../services/settings_service.dart';
 import 'review_overlay.dart';
 
@@ -72,6 +73,7 @@ class _AnalysisDialogState extends State<AnalysisDialog> {
   int _done = 0;
   GameAnalysis? _result;
   String? _error;
+  AnalysisHandle? _handle; // 后台分析控制器（dispose 时取消）
 
   @override
   void initState() {
@@ -84,24 +86,25 @@ class _AnalysisDialogState extends State<AnalysisDialog> {
     // 单步搜索时间预算：随 AI 时间倍率缩放，弱机也能靠倍率调低耗时
     final perMoveMs =
         (250 * AppSettings.instance.aiTimeMultiplier).round().clamp(80, 2000);
+    // 移动端/桌面端走后台 Isolate（不卡 UI），Web 自动降级主线程逐帧刷新
+    final handle = runGameAnalysis(
+      mode: widget.mode,
+      initialPieceData: widget.initialPieceData,
+      moves: widget.moves,
+      depth: AnalysisDialog.kAnalysisDepth,
+      timeLimitMs: perMoveMs,
+      repeatLimit: AppSettings.instance.perpetualCheckLimit,
+      onProgress: (done, total) {
+        if (!mounted) return;
+        setState(() {
+          _done = done;
+          _progress = total == 0 ? 0 : (done + 1) / (total + 1);
+        });
+      },
+    );
+    _handle = handle;
     try {
-      final r = await MoveAnalyzer.analyze(
-        mode: widget.mode,
-        initialPieceData: widget.initialPieceData,
-        moves: widget.moves,
-        depth: AnalysisDialog.kAnalysisDepth,
-        timeLimitMs: perMoveMs,
-        repeatLimit: AppSettings.instance.perpetualCheckLimit,
-        onProgress: (done, total) async {
-          if (!mounted) return;
-          setState(() {
-            _done = done;
-            _progress = total == 0 ? 0 : (done + 1) / (total + 1);
-          });
-          // 让出主线程绘制一帧进度，避免整局分析期间进度条纹丝不动
-          await _awaitFrame();
-        },
-      );
+      final r = await handle.future;
       if (!mounted) return;
       setState(() {
         _result = r;
@@ -117,13 +120,10 @@ class _AnalysisDialogState extends State<AnalysisDialog> {
     }
   }
 
-  /// 等待 Flutter 完成一帧绘制（进度刷新用）
-  Future<void> _awaitFrame() {
-    final c = Completer<void>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!c.isCompleted) c.complete();
-    });
-    return c.future;
+  @override
+  void dispose() {
+    _handle?.cancel(); // 弹窗关闭即中止后台分析，回收 Isolate
+    super.dispose();
   }
 
   @override
