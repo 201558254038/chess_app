@@ -128,6 +128,22 @@ class GameAnalysis {
   SideStats sideOf(ChessColor c) => c == ChessColor.red ? red : black;
 
   int get totalPlies => moves.length;
+
+  /// 本局关键失误（转折点）：从劣着（小差 / 失误 / 大漏）中按损失降序取前
+  /// [limit] 个。优/良/最佳不计入（损失已小于 [kLossInaccuracy] 阈值，非“漏着”）。
+  /// 纯读、无副作用，供弹窗顶部高亮卡与“只看劣着”过滤复用。
+  List<MoveEval> keyMoments({int limit = 3}) {
+    final blunders = moves
+        .where(
+          (m) =>
+              m.quality == MoveQuality.inaccuracy ||
+              m.quality == MoveQuality.mistake ||
+              m.quality == MoveQuality.blunder,
+        )
+        .toList();
+    blunders.sort((a, b) => b.loss.compareTo(a.loss));
+    return blunders.take(limit).toList();
+  }
 }
 
 /// 整局复盘分析器（静态入口，无实例状态）

@@ -6,6 +6,35 @@ import 'package:chess_app/core/chess_model.dart';
 import 'package:chess_app/core/move_analyzer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// 构造一步合成评估（仅 keyMoments 关心的 ply/mover/loss/quality 有意义，其余占位）
+MoveEval _mk(
+  int ply,
+  ChessColor mover,
+  int loss,
+  MoveQuality quality,
+) => MoveEval(
+  ply: ply,
+  mover: mover,
+  actualIccs: 'a${ply}b',
+  bestIccs: loss == 0 ? 'a${ply}b' : 'c${ply}d',
+  actualCn: '',
+  bestCn: '',
+  scoreBefore: 0,
+  scoreAfter: -loss,
+  loss: loss,
+  quality: quality,
+);
+
+/// 占位的单方统计（keyMoments 不读取其内容）
+SideStats _side(ChessColor c) => SideStats(
+  color: c,
+  counts: {for (final q in MoveQuality.values) q: 0},
+  moveCount: 0,
+  totalLoss: 0,
+  acpl: 0,
+  accuracy: 100,
+);
+
 void main() {
   group('MoveAnalyzer 复盘分析', () {
     test('一段自动对弈：分析结构与统计自洽', () async {
@@ -103,6 +132,54 @@ void main() {
       expect(doneLog.first, 0);
       expect(doneLog.last, moves.length);
       expect(doneLog.length, moves.length + 1);
+    });
+  });
+
+  group('GameAnalysis.keyMoments', () {
+    test('仅取劣着(小差及以上)、按损失降序、limit 生效', () {
+      final ga = GameAnalysis(
+        moves: [
+          _mk(0, ChessColor.red, 0, MoveQuality.best),
+          _mk(1, ChessColor.black, 20, MoveQuality.excellent),
+          _mk(2, ChessColor.red, 150, MoveQuality.inaccuracy),
+          _mk(3, ChessColor.black, 500, MoveQuality.mistake),
+          _mk(4, ChessColor.red, 1200, MoveQuality.blunder),
+          _mk(5, ChessColor.black, 80, MoveQuality.good),
+          _mk(6, ChessColor.red, 900, MoveQuality.blunder),
+        ],
+        red: _side(ChessColor.red),
+        black: _side(ChessColor.black),
+        depth: 5,
+      );
+      final top = ga.keyMoments();
+      // 默认取 3：候选劣着损失 150/500/1200/900 → 降序前 3 为 ply 4,6,3
+      expect(top.map((e) => e.ply).toList(), [4, 6, 3]);
+      expect(top.map((e) => e.loss).toList(), [1200, 900, 500]);
+      // best/excellent/good 不计入
+      expect(top.every((e) => e.loss >= kLossInaccuracy), isTrue);
+
+      // limit 放大：返回全部 4 个劣着，仍按损失降序
+      expect(ga.keyMoments(limit: 10).map((e) => e.ply).toList(), [
+        4,
+        6,
+        3,
+        2,
+      ]);
+      // limit 缩小
+      expect(ga.keyMoments(limit: 1).map((e) => e.ply).toList(), [4]);
+    });
+
+    test('无劣着时返回空', () {
+      final ga = GameAnalysis(
+        moves: [
+          _mk(0, ChessColor.red, 0, MoveQuality.best),
+          _mk(1, ChessColor.black, 100, MoveQuality.good),
+        ],
+        red: _side(ChessColor.red),
+        black: _side(ChessColor.black),
+        depth: 5,
+      );
+      expect(ga.keyMoments(), isEmpty);
     });
   });
 }

@@ -138,7 +138,7 @@ class _AnalysisDialogState extends State<AnalysisDialog> {
       ),
       content: SizedBox(
         width: 420,
-        height: 460,
+        height: 520,
         child: _buildBody(),
       ),
       actions: [
@@ -189,13 +189,41 @@ class _AnalysisDialogState extends State<AnalysisDialog> {
   }
 }
 
-/// 分析完成后展示的结果视图：概览 + 逐步评级列表
-class _ResultView extends StatelessWidget {
+/// 优先中文记谱，为空（异常局面）时回退 ICCS 大写
+String _displayMove(String cn, String iccs) =>
+    cn.isNotEmpty ? cn : iccs.toUpperCase();
+
+/// 损失展示：杀分量级显示为“致负”，普通显示厘兵
+String _formatLoss(int loss) {
+  if (loss >= ChessAI.mateScore - 1000) return '致负';
+  if (loss >= 900) return '-${(loss / 100).toStringAsFixed(1)}';
+  return '-$loss';
+}
+
+/// 是否为“劣着”（小差及以上）：供关键失误与只看劣着过滤共用
+bool _isBlunderMove(MoveEval e) =>
+    e.quality == MoveQuality.inaccuracy ||
+    e.quality == MoveQuality.mistake ||
+    e.quality == MoveQuality.blunder;
+
+/// 分析完成后展示的结果视图：双方概览 + 本局关键失误高亮 + 逐步评级列表（可只看劣着）
+class _ResultView extends StatefulWidget {
   final GameAnalysis analysis;
   const _ResultView({required this.analysis});
 
   @override
+  State<_ResultView> createState() => _ResultViewState();
+}
+
+class _ResultViewState extends State<_ResultView> {
+  bool _onlyBad = false; // 仅显示劣着（小差及以上）
+
+  @override
   Widget build(BuildContext context) {
+    final analysis = widget.analysis;
+    final all = analysis.moves;
+    final shown = _onlyBad ? all.where(_isBlunderMove).toList() : all;
+    final keys = analysis.keyMoments();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -206,16 +234,180 @@ class _ResultView extends StatelessWidget {
         ),
         const Divider(height: 20),
         _SideHeader(stats: analysis.black),
-        const SizedBox(height: 10),
+        // —— 本局关键失误（转折点）高亮 ——
+        if (keys.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          _KeyMomentsCard(moments: keys),
+        ],
+        const SizedBox(height: 8),
+        // —— 列表标题 + 只看劣着过滤开关 ——
+        Row(
+          children: [
+            Text(
+              '逐步评级（${shown.length}/${all.length}）',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Colors.grey.shade800,
+              ),
+            ),
+            const Spacer(),
+            InkWell(
+              onTap: () => setState(() => _onlyBad = !_onlyBad),
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 4,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _onlyBad ? Icons.filter_alt : Icons.filter_alt_outlined,
+                      size: 16,
+                      color: _onlyBad ? Colors.blue.shade700 : Colors.grey,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '只看劣着',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _onlyBad ? Colors.blue.shade700 : Colors.grey,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const Divider(height: 12),
         // —— 逐步评级列表 ——
         Expanded(
-          child: ListView.separated(
-            itemCount: analysis.moves.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (context, i) => _MoveRow(eval: analysis.moves[i]),
-          ),
+          child: shown.isEmpty
+              ? Center(
+                  child: Text(
+                    '本局没有明显劣着，走得很稳！',
+                    style: TextStyle(color: Colors.grey.shade600),
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: shown.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, i) => _MoveRow(eval: shown[i]),
+                ),
         ),
       ],
+    );
+  }
+}
+
+/// 本局关键失误高亮卡：损失最大的前若干劣着，每行「评级 · 回合方色 · 实际着→推荐 · 损失」
+class _KeyMomentsCard extends StatelessWidget {
+  final List<MoveEval> moments;
+  const _KeyMomentsCard({required this.moments});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.orange.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.flag, size: 16, color: Colors.deepOrange.shade700),
+              const SizedBox(width: 6),
+              Text(
+                '本局关键失误',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.deepOrange.shade700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (final m in moments) _momentRow(m),
+        ],
+      ),
+    );
+  }
+
+  Widget _momentRow(MoveEval m) {
+    final isRed = m.mover == ChessColor.red;
+    final roundNo = m.ply ~/ 2 + 1;
+    final sideChar = isRed ? '红' : '黑';
+    final sideColor = isRed ? Colors.red.shade700 : Colors.grey.shade900;
+    final best = m.bestIccs != null
+        ? _displayMove(m.bestCn ?? '', m.bestIccs!)
+        : '—';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: qualityColor(m.quality).withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              qualityLabel(m.quality),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: qualityColor(m.quality),
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '$roundNo.$sideChar',
+            style: TextStyle(
+              color: sideColor,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                text: _displayMove(m.actualCn, m.actualIccs),
+                style: TextStyle(color: sideColor, fontSize: 12),
+                children: [
+                  TextSpan(
+                    text: '  →  $best',
+                    style: TextStyle(
+                      color: Colors.blueGrey.shade700,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            _formatLoss(m.loss),
+            style: TextStyle(
+              color: qualityColor(m.quality),
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -362,15 +554,4 @@ class _MoveRow extends StatelessWidget {
       ),
     );
   }
-
-  /// 损失展示：杀分量级显示为“≈失子/致负”，普通显示厘兵
-  String _formatLoss(int loss) {
-    if (loss >= ChessAI.mateScore - 1000) return '致负';
-    if (loss >= 900) return '-${(loss / 100).toStringAsFixed(1)}';
-    return '-$loss';
-  }
-
-  /// 优先中文记谱，为空（异常局面）时回退 ICCS 大写
-  String _displayMove(String cn, String iccs) =>
-      cn.isNotEmpty ? cn : iccs.toUpperCase();
 }
