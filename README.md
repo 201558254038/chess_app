@@ -246,6 +246,57 @@ cider bump minor → 中间段（1.0.32 → 1.1.0）← 你要的
 cider bump major → 首段（1.0.32 → 2.0.0）
 ```
 
+### 🔏 正式签名证书（覆盖更新的前提，务必留存）
+
+> **为什么需要**：Android 按签名证书识别「同一应用」。签名一旦变（换电脑、重装系统、
+> 误删密钥、或用了不同的打包命令回退到默认 debug 签名），系统会当成不同包而**无法覆盖安装、
+> 只能卸载重装并丢数据**。因此必须用一份**固定的 `.jks` 正式签名证书**，并永久备份好它。
+
+本项目已完成绑定，正常打包即走正式签名，无需每次重配；以下仅为**丢失/换机后的复原与新建说明**。
+
+**当前状态（已配好，勿重复操作）**
+- `android/app/build.gradle.kts` 已读取 `android/key.properties`，在 `signingConfigs { create("release") }`
+  绑定签名，并在 `buildTypes { release { signingConfig = ... } }` 应用（`signingConfigs` 必须在 `buildTypes` 之前）。
+- 密钥别名 `chess_key`，密钥库路径指向 `storeFile`（如 `/home/xj/chess_app_key.jks`）。
+- ⚠️ `android/.gitignore` 已忽略 `key.properties`、`**/*.jks`、`**/*.keystore`——**它们不在仓库里**，
+  仓库只是「怎么用」的代码，证书本身丢了就得靠你自己的离线备份找回。
+
+**第一步 · 生成固定签名密钥（仅首次或密钥丢失时）**
+
+```bash
+keytool -genkey -v -keystore ~/chess_app_key.jks \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias chess_key
+```
+
+按提示设置密钥库密码、逐个信息项，最后输 `y` 确认。验证：`ls -lh ~/chess_app_key.jks`。
+> `-validity 10000` ≈ 27 年；到期后须用**同一证书**续期，换证书即无法覆盖更新。
+
+**第二步 · 创建 `android/key.properties`**（内容含密码，切勿提交/外泄）
+
+```properties
+storePassword=你的密钥库密码
+keyPassword=你的密钥密码
+keyAlias=chess_key
+storeFile=/home/xj/chess_app_key.jks
+```
+
+> 已有此文件则只需核对路径与别名拼写；`storeFile` 用绝对路径，换机后密钥放到哪就写哪。
+
+**第三步 · 打包验证**
+
+```bash
+flutter build apk --release
+# 校验 APK 用的就是正式证书（输出 MD5/SHA1 应与证书一致）：
+keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk
+```
+
+**备份清单（三样一起存，缺任一份即无法再覆盖更新）**
+- `chess_app_key.jks`（密钥库本体）
+- 密钥库密码 + 密钥密码（即 `key.properties` 里的两条）
+- `android/key.properties` 本身（或直接记下别名/路径/密码四项）
+> 建议存进密码管理器 + 一份离线网盘/移动硬盘双备份；`~/chess_app_key.jks` 属家目录，
+> 重装系统若格式化家目录就会丢，**务必提前拷贝**。
+
 ## 🎯 游戏玩法
 
 1. **选择模式**：首页选择 人人 / 人机 / 暗象棋 / 暗棋人机
