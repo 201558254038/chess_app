@@ -11,6 +11,7 @@ import '../core/chess_board.dart';
 import '../core/chess_model.dart';
 import '../core/endgame_codec.dart';
 import '../core/endgame_puzzle.dart';
+import '../core/mate_pattern.dart';
 import '../services/ai_engine_service.dart';
 import '../services/endgame_service.dart';
 import '../services/game_record_service.dart';
@@ -254,7 +255,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
 
-    // 2. 将帅照面违规（由当前走子方的对手造成，当前走子方胜）
+    // 2. 将帅照面违规（由当前走子方的对手造成，当前走子方胜）：
+    //    对手被逼与帅照面即“对面笑/白脸将”杀，故冠以杀法名
     if (_board.areKingsFacingEachOther()) {
       ChessColor ruleBreaker = _currentTurn == ChessColor.red
           ? ChessColor.black
@@ -262,17 +264,18 @@ class _ChessGamePageState extends State<ChessGamePage> {
       ChessColor winner = _currentTurn;
       _showWinnerDialog(
         winner,
-        reason: "将帅照面！${ruleBreaker == ChessColor.red ? '红方' : '黑方'}违规！",
+        reason: "「对面笑」照面！${ruleBreaker == ChessColor.red ? '红方' : '黑方'}无路可走！",
       );
       return;
     }
 
     // 3. 当前方无合法走法 → 被绝杀/困毙，另一方获胜
     if (_board.isCheckmated(_currentTurn)) {
-      ChessColor winner = _currentTurn == ChessColor.red
+      final loser = _currentTurn;
+      ChessColor winner = loser == ChessColor.red
           ? ChessColor.black
           : ChessColor.red;
-      _showWinnerDialog(winner, reason: "绝杀！无路可走！");
+      _showWinnerDialog(winner, reason: _mateReason(loser));
       return;
     }
 
@@ -301,6 +304,26 @@ class _ChessGamePageState extends State<ChessGamePage> {
     // 见 kDrawNoCapturePlies=120 半步）：僵持死局强制判和
     if (_board.noCapturePlies >= ChessBoard.kDrawNoCapturePlies) {
       _showDrawDialog(reason: '连续 60 回合（120 手）无吃子，判和');
+    }
+  }
+
+  /// 绝杀/困毙终局的胜利文案：调用杀型识别器把笼统"绝杀"换成具名杀法。
+  /// [loser] 被杀方（无合法着法的一方）；识别为通用绝杀时保持原文案。
+  String _mateReason(ChessColor loser) {
+    final winner = loser == ChessColor.red ? ChessColor.black : ChessColor.red;
+    final pattern = MatePatternRecognizer.recognize(
+      _board,
+      winner,
+      loser,
+      lastMove: _board.lastMove,
+    );
+    switch (pattern) {
+      case MatePattern.kunBi:
+        return '困毙！无路可走！';
+      case MatePattern.generic:
+        return '绝杀！无路可走！';
+      default:
+        return '「${pattern.label}」绝杀！';
     }
   }
 
