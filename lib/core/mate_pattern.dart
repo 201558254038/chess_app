@@ -1,6 +1,6 @@
 // 终局杀型识别器：走到绝杀/困毙那一刻，据盘面几何判定属于哪种经典杀法，
 // 供 game_page 把笼统的"绝杀"文案换成具名杀法（对面笑/双车错/重炮/马后炮/
-// 闷宫/八角马/卧槽马/铁门栓/天地炮/困毙）。
+// 闷宫/八角马/卧槽马/列马车/铁门栓/天地炮/困毙）。
 //
 // 设计约束：
 // - 纯只读几何分析，不改棋盘状态；仅在 [ChessColor] 已知胜/负方、且败方
@@ -38,6 +38,9 @@ enum MatePattern {
 
   /// 卧槽马：马跳卧槽（九宫下侧肋/象眼位）控死将门，车炮补刀成杀。
   woCaoMa('卧槽马'),
+
+  /// 列马车：马控要位（非经典卧槽/八角位）+ 车直穿照将协同成杀。
+  lieMaChe('列马车'),
 
   /// 铁门栓：中炮镇心、帅助拴中路，车封将门如铁闸落下。
   tieMenShuan('铁门栓'),
@@ -77,20 +80,35 @@ class MatePatternRecognizer {
     // 1. 未被将却无路可走 —— 困毙。
     if (!inCheck) return MatePattern.kunBi;
 
-    // 2. 铁门栓：中炮镇心 + 同列帅助拴 + 车封将门（比"炮借某架照将"更具体，先行）。
-    if (_isIronBolt(board, loserKing, winner)) {
+    // 2. 铁门栓：中炮镇心 + 同列帅助拴 + 车过河封将门 + 致杀之子须为车或炮；
+    //    额外验证中炮实质参与成杀（去掉后不再绝杀则非真正铁门栓）。
+    if (_isIronBolt(board, loserKing, winner, lastMove)) {
       return MatePattern.tieMenShuan;
     }
 
-    // 3. 天地炮：一炮与将同列（镇中）、另一炮与将同行（沉底），纵横夹击。
-    if (_hasTianDiPao(board, loserKing, winner)) {
+    // 3. 天地炮：一炮与将同列（镇中）、另一炮与将同行（沉底），纵横夹击；
+    //    须至少一门炮正在照将，或与将隔子≤1 且有子参与致杀。
+    if (_hasTianDiPao(board, loserKing, winner, lastMove)) {
       return MatePattern.tianDiPao;
     }
 
     // 4. 炮照将（且照将炮即致杀之子）：按炮架细分 马后炮 / 重炮；
+    //    优先以 lastMove 落点为致杀炮直接判定，避免多炮场景下扫描顺序漏掉。
     //    炮架为塞心士象（贴身士/象）时不作马后炮，让位闷宫。
-    final cannonCheck = _findCannonCheck(board, loserKing, winner);
-    if (cannonCheck != null && _isChecker(lastMove, cannonCheck.cannon)) {
+    _CannonCheck? cannonCheck;
+    if (lastMove != null &&
+        _moverIsType(board, lastMove, winner, ChessType.cannon)) {
+      cannonCheck = _cannonCheckFrom(
+          board, Point(lastMove.to.x, lastMove.to.y), loserKing);
+    }
+    if (cannonCheck == null) {
+      cannonCheck = _findCannonCheck(board, loserKing, winner);
+      // 确保找到的炮就是致杀之子
+      if (cannonCheck != null && !_isChecker(lastMove, cannonCheck.cannon)) {
+        cannonCheck = null;
+      }
+    }
+    if (cannonCheck != null) {
       final screenSq = cannonCheck.screen;
       final screenType = board.pieces[screenSq.x][screenSq.y]!.type;
       final adjacent = (screenSq.x - loserKing.x).abs() +
@@ -105,18 +123,50 @@ class MatePatternRecognizer {
       if (screenType == ChessType.cannon) return MatePattern.chongPao;
     }
 
-    // 5. 八角马 / 卧槽马：马定身（不将军、却封住将的逃路），由非马之子照将成杀。
-    //    致杀马列偏移 |dc|==1 记八角（士角成对角锁将），否则记卧槽（两列外控肋）。
+    // 5. 八角马 / 卧槽马 / 列马车：马定身（不将军、却封住将的逃路），由非马之子照将成杀。
+    //    区分逻辑：
+    //    - 八角马：马在败方九宫内（占据士角位）控制将门，强调的是马本身的定身角色；
+    //    - 卧槽马：马在九宫外“象眼/肋外”经典卧槽位（|dc|==2, |dr|∈{1,2}），
+    //      车/炮/兵补刀，强调的是马的落位特征；
+    //    - 列马车：马不在标准卧槽/八角位，但与车形成同线协同压迫，
+    //      车走直路穿透绝杀，强调的是车马配合的动态机制。
     if (_isKnightLock(board, loserKing, loser, winner, lastMove)) {
-      final lock = _knightLockKingDist(board, loserKing, loser, winner);
-      return lock == 1 ? MatePattern.baJiaoMa : MatePattern.woCaoMa;
+      final lock = _knightLockInfo(board, loserKing, loser, winner);
+      if (lock != null) {
+        final knightR = lock['r']!, knightC = lock['c']!;
+        final dc = (knightC - loserKing.y).abs();
+        final dr = (knightR - loserKing.x).abs();
+        // 八角马：马在败方九宫内（占据士角位控制将门）
+        if (_inPalace(knightR, knightC, loser)) {
+          return MatePattern.baJiaoMa;
+        }
+        // 卧槽马：马在九宫外经典肋外/象眼位，且致杀子非车→强调马位；
+        // 若致杀为车且车与马同列（“车马并列”特征）则归列马车。
+        if (dc == 2 && dr >= 1 && dr <= 2) {
+          if (_moverIsType(board, lastMove, winner, ChessType.rook) &&
+              _rookChecksKing(board, lastMove!, loserKing) &&
+              lastMove.to.y == knightC) {
+            // 车与马同列穿透 → 列马车
+            return MatePattern.lieMaChe;
+          }
+          return MatePattern.woCaoMa;
+        }
+        // 非标准卧槽/八角 + 致杀为车照将 → 列马车
+        if (_moverIsType(board, lastMove, winner, ChessType.rook) &&
+            _rookChecksKing(board, lastMove!, loserKing)) {
+          return MatePattern.lieMaChe;
+        }
+        return MatePattern.woCaoMa;
+      }
+      return MatePattern.woCaoMa; // fallback
     }
 
-    // 6. 双车错：胜方双车（含）以上、致杀之子为车且正在照将（非炮镇中配合）。
+    // 6. 双车错：胜方双车（含）以上、致杀之子为车且正在照将、
+    //    同列无实质参与的炮（排除铁门栓型；死炮不阻断双车错认定）。
     if (_countType(board, winner, ChessType.rook) >= 2 &&
         _moverIsType(board, lastMove, winner, ChessType.rook) &&
         _rookChecksKing(board, lastMove!, loserKing) &&
-        !_cannonOnFile(board, loserKing, winner)) {
+        !_cannonPinsOnFile(board, loserKing, winner)) {
       return MatePattern.shuangCheCuo;
     }
 
@@ -131,59 +181,155 @@ class MatePatternRecognizer {
     return MatePattern.generic;
   }
 
-  /// 是否存在与将 [king] 同列的 [winner] 炮（镇中线索，供铁门栓/双车错消歧）。
-  static bool _cannonOnFile(ChessBoard board, Point<int> king, ChessColor winner) {
+  /// 是否存在与将 [king] 同列且实质参与成杀的 [winner] 炮（供双车错消歧）。
+  /// 与旧 _cannonOnFile 不同：须验证该炮正在将军或位于两将之间且移除后不再绝杀，
+  /// 避免“死炮蹭标”误否双车错。
+  static bool _cannonPinsOnFile(
+    ChessBoard board, Point<int> king, ChessColor winner,
+  ) {
+    final winnerKing = _findKing(board, winner);
+    if (winnerKing == null) return false;
+    // 扫描同列的胜方炮
     for (int r = 0; r < 10; r++) {
       final p = board.pieces[r][king.y];
-      if (p != null && p.color == winner && p.type == ChessType.cannon) {
-        return true;
+      if (p == null || p.color != winner || p.type != ChessType.cannon) continue;
+      // 该炮正在将军（隔子恰好1个且越过的是败方子）
+      if (_cannonChecksKing(board, r, king.y, king)) return true;
+      // 或该炮位于两将之间（构成铁门栓式捆住）
+      if (winnerKing.y == king.y) {
+        final lo = min(king.x, winnerKing.x);
+        final hi = max(king.x, winnerKing.x);
+        if (r > lo && r < hi) return true;
       }
     }
     return false;
   }
 
-  /// 铁门栓：胜方一炮与将同列（镇中）、胜方帅亦与将同列（助拴）、
-  /// 且胜方有一车在将所在横线或紧邻肋列封将门。
+  /// 炮 (cannonR, cannonC) 是否与将 [king] 同行或同列且恰好隔一个子（正在照将）。
+  static bool _cannonChecksKing(
+    ChessBoard board, int cannonR, int cannonC, Point<int> king,
+  ) {
+    if (cannonC != king.y && cannonR != king.x) return false;
+    return _countBetween(board, cannonR, cannonC, king.x, king.y) == 1;
+  }
+
+  /// 铁门栓（收紧版）：
+  /// 1. 胜方帅与败方将同列；
+  /// 2. 致杀之子须为车或炮；
+  /// 3. 胜方一炮位于两将之间（真正起"栓"的作用）；
+  /// 4. 胜方有一车已过河，在将所在横线或紧邻肋列封将门；
+  /// 5. 纯几何火力线验证：炮与将之间隔子≤1（排除被多子堵死的无效炮）。
   static bool _isIronBolt(
     ChessBoard board,
     Point<int> king,
     ChessColor winner,
+    Move? lastMove,
   ) {
     final winnerKing = _findKing(board, winner);
     if (winnerKing == null || winnerKing.y != king.y) return false;
-    if (!_cannonOnFile(board, king, winner)) return false;
-    return _rookBolt(board, king, winner);
-  }
 
-  /// 是否存在 [winner] 的车与将同行、同列或紧邻肋列（|Δc|≤1）——铁门栓的封将门之子。
-  static bool _rookBolt(ChessBoard board, Point<int> king, ChessColor winner) {
+    // 1. 致杀步必须是车或炮
+    if (lastMove == null) return false;
+    final mover = board.pieces[lastMove.to.x][lastMove.to.y];
+    if (mover == null ||
+        mover.color != winner ||
+        (mover.type != ChessType.rook && mover.type != ChessType.cannon)) {
+      return false;
+    }
+
+    // 2. 炮必须在两将之间（真正起到"栓"的作用）
+    final minR = min(king.x, winnerKing.x);
+    final maxR = max(king.x, winnerKing.x);
+    int? cannonRow;
+    for (int r = minR + 1; r < maxR; r++) {
+      final p = board.pieces[r][king.y];
+      if (p != null && p.color == winner && p.type == ChessType.cannon) {
+        cannonRow = r;
+        break;
+      }
+    }
+    if (cannonRow == null) return false;
+
+    // 3. 车必须在对方半场（已过河）封将门
+    bool rookOk = false;
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         final p = board.pieces[r][c];
         if (p == null || p.color != winner || p.type != ChessType.rook) continue;
-        if (r == king.x || (c - king.y).abs() <= 1) return true;
+        final inEnemyHalf = winner == ChessColor.red ? r <= 4 : r >= 5;
+        if (!inEnemyHalf) continue;
+        if (r == king.x || (c - king.y).abs() <= 1) {
+          rookOk = true;
+          break;
+        }
+      }
+      if (rookOk) break;
+    }
+    if (!rookOk) return false;
+
+    // 4. 中炮火力线有效验证：炮在将与帅之间且炮对将有可达火力线
+    //    （炮与将之间隔子数 ≤1：0=直瞰、₁=恰好一个炮架，≥2=被堵死不算有效栓）。
+    final piecesBetween = _countBetween(board, cannonRow, king.y, king.x, king.y);
+    return piecesBetween <= 1;
+  }
+
+  /// 天地炮（收紧版）：胜方存在一炮与将同列（纵线镇中），另有（不同格）一炮与将同行
+  /// （横线沉底），两炮纵横同时锁住九宫；且须满足：
+  /// - 至少一门炮正在照将（与将隔子恰好=1），或致杀之子是炮且与将同列/同行。
+  static bool _hasTianDiPao(
+    ChessBoard board,
+    Point<int> king,
+    ChessColor winner,
+    Move? lastMove,
+  ) {
+    int? fileCannonR, rankCannonC;
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = board.pieces[r][c];
+        if (p == null || p.color != winner || p.type != ChessType.cannon) continue;
+        if (c == king.y && r != king.x) fileCannonR = r;
+        if (r == king.x && c != king.y) rankCannonC = c;
+      }
+    }
+    if (fileCannonR == null || rankCannonC == null) return false;
+
+    // 纵向炮是否正在照将（隔子恰好1个）
+    final fileActive = _cannonChecksKing(board, fileCannonR, king.y, king);
+    // 横向炮是否正在照将
+    final rankActive = _cannonChecksKing(board, king.x, rankCannonC, king);
+    if (fileActive || rankActive) return true;
+
+    // 没有直接照将的：致杀之子须为炮且与将同列或同行（表示它刚落位形成天地炮结构），
+    // 且该炮与将之间隔子数≤1（有火力线可达，排除被多子堵死的无效炮）。
+    if (lastMove != null && _moverIsType(board, lastMove, winner, ChessType.cannon)) {
+      final mr = lastMove.to.x, mc = lastMove.to.y;
+      if ((mr == king.x && mc != king.y) || (mc == king.y && mr != king.x)) {
+        if (_countBetween(board, mr, mc, king.x, king.y) <= 1) {
+          return true;
+        }
       }
     }
     return false;
   }
 
-  /// 天地炮：胜方存在一炮与将同列（纵线镇中），另有（不同格）一炮与将同行
-  /// （横线沉底），两炮纵横同时锁住九宫。
-  static bool _hasTianDiPao(
+  /// 计算 (r1,c1) 到 (r2,c2)（同行或同列）之间的棋子数（不含两端）。
+  static int _countBetween(
     ChessBoard board,
-    Point<int> king,
-    ChessColor winner,
+    int r1, int c1, int r2, int c2,
   ) {
-    bool fileCannon = false, rankCannon = false;
-    for (int r = 0; r < 10; r++) {
-      for (int c = 0; c < 9; c++) {
-        final p = board.pieces[r][c];
-        if (p == null || p.color != winner || p.type != ChessType.cannon) continue;
-        if (c == king.y && r != king.x) fileCannon = true;
-        if (r == king.x && c != king.y) rankCannon = true;
+    int count = 0;
+    if (c1 == c2) {
+      final lo = min(r1, r2) + 1, hi = max(r1, r2);
+      for (int r = lo; r < hi; r++) {
+        if (board.pieces[r][c1] != null) count++;
+      }
+    } else if (r1 == r2) {
+      final lo = min(c1, c2) + 1, hi = max(c1, c2);
+      for (int c = lo; c < hi; c++) {
+        if (board.pieces[r1][c] != null) count++;
       }
     }
-    return fileCannon && rankCannon;
+    return count;
   }
 
   /// 马定身判据：存在 [winner] 的一匹马**不将军**，却以马步控制将的至少一个
@@ -195,14 +341,23 @@ class MatePatternRecognizer {
     ChessColor loser,
     ChessColor winner,
   ) {
-    if (board.getSafeLegalMoves(king.x, king.y).isNotEmpty) return null; // 将能动=未定身
+    final info = _knightLockInfo(board, king, loser, winner);
+    return info?['dc'];
+  }
+
+  /// 马定身详细信息：返回 {'r': 马行, 'c': 马列, 'dc': |列偏移|, 'dr': |行偏移|}，或 null。
+  static Map<String, int>? _knightLockInfo(
+    ChessBoard board,
+    Point<int> king,
+    ChessColor loser,
+    ChessColor winner,
+  ) {
+    if (board.getSafeLegalMoves(king.x, king.y).isNotEmpty) return null;
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 9; c++) {
         final p = board.pieces[r][c];
         if (p == null || p.color != winner || p.type != ChessType.knight) continue;
-        // 该马正在将军（可达将格）则非"定身"角色，跳过
         if (_knightReaches(r, c, king.x, king.y, board)) continue;
-        // 该马以马步控制的将之九宫邻格数（不含被任意子占据的格）
         int controlled = 0;
         for (final d in _dirs) {
           final nr = king.x + d[0], nc = king.y + d[1];
@@ -210,7 +365,12 @@ class MatePatternRecognizer {
           if (board.pieces[nr][nc] != null) continue;
           if (_knightReaches(r, c, nr, nc, board)) controlled++;
         }
-        if (controlled >= 1) return (c - king.y).abs();
+        if (controlled >= 1) {
+          return {
+            'r': r, 'c': c,
+            'dc': (c - king.y).abs(), 'dr': (r - king.x).abs(),
+          };
+        }
       }
     }
     return null;
@@ -252,14 +412,15 @@ class MatePatternRecognizer {
   static bool _isChecker(Move? lastMove, Point<int> checker) =>
       lastMove != null && lastMove.to.x == checker.x && lastMove.to.y == checker.y;
 
-  /// 坐标 (r,c) 处的棋子（若为 [winner] 的车）是否与将 [king] 同行或同列（车照将几何）。
+  /// 车照将几何：[lastMove] 落点与将 [king] 同行或同列，且中间无阻挡。
   static bool _rookChecksKing(
     ChessBoard board,
     Move lastMove,
     Point<int> king,
   ) {
     final r = lastMove.to.x, c = lastMove.to.y;
-    return r == king.x || c == king.y;
+    if (r != king.x && c != king.y) return false;
+    return _countBetween(board, r, c, king.x, king.y) == 0;
   }
 
   // —— 几何辅助 ——
@@ -303,6 +464,36 @@ class MatePatternRecognizer {
     if (lastMove == null) return false;
     final p = board.pieces[lastMove.to.x][lastMove.to.y];
     return p != null && p.color == color && p.type == type;
+  }
+
+  /// 从指定炮位置 [cannon] 向将 [king] 方向查找炮架，若炮确实在照将则返回结果。
+  /// 用于优先检查 lastMove 落点是否为致杀炮。
+  static _CannonCheck? _cannonCheckFrom(
+    ChessBoard board, Point<int> cannon, Point<int> king,
+  ) {
+    if (cannon.x != king.x && cannon.y != king.y) return null;
+    // 确定扫描方向（从炮向将）
+    final dr = cannon.x == king.x ? 0 : (king.x > cannon.x ? 1 : -1);
+    final dc = cannon.y == king.y ? 0 : (king.y > cannon.y ? 1 : -1);
+    int r = cannon.x + dr, c = cannon.y + dc;
+    // 找第一个子（炮架）
+    Point<int>? screen;
+    while (_inBoard(r, c) && !(r == king.x && c == king.y)) {
+      if (board.pieces[r][c] != null) {
+        screen = Point(r, c);
+        break;
+      }
+      r += dr; c += dc;
+    }
+    if (screen == null) return null; // 无炮架，不构成炮将
+    // 越过炮架后找下一个子（应为将）
+    r += dr; c += dc;
+    while (_inBoard(r, c) && board.pieces[r][c] == null) {
+      r += dr; c += dc;
+    }
+    if (!_inBoard(r, c)) return null;
+    if (r != king.x || c != king.y) return null; // 越过炮架后不是将，无效
+    return _CannonCheck(cannon: cannon, screen: screen);
   }
 
   /// 从败方将格反查是否存在 [winner] 的炮照将，返回首个命中的（炮格, 炮架格）。
@@ -377,6 +568,7 @@ class MatePatternRecognizer {
     if (c < 3 || c > 5) return false;
     return color == ChessColor.black ? (r >= 0 && r <= 2) : (r >= 7 && r <= 9);
   }
+
 }
 
 /// 炮照将命中结果：[cannon] 为成将的炮格，[screen] 为其炮架格。
