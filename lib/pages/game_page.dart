@@ -103,6 +103,19 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 本局棋钟是否激活（任一限时开关开启）
   bool get _clockOn => _matchOn || _stepOn;
 
+  // —— 沙盘（仅常规对局，从当前实战局面分支推演）：沙盘内双方手动轮走，
+  // 不判终局、不写记录、AI 不介入；退出时逐步 undo 回进入点——undoMove 本就
+  // 回退棋子/被吃子/翻面/局面与长将键历史（无吃子时钟由 history 派生），
+  // 实战态全自动复原。棋钟在沙盘期间照走且恒扣实战行棋方（防借沙盘偷时间），
+  // 任一时钟剩 10 秒自动退出沙盘回实战定夺
+  static const int kSandboxExitMs = 10 * 1000; // 沙盘自动退出线（毫秒）
+  bool _sandbox = false; // 是否处于沙盘推演态
+  int _sandboxBasePly = 0; // 进入沙盘时的实战半步数（退出回退到此）
+  ChessColor _sandboxRealTurn = ChessColor.red; // 进入沙盘时的实战行棋方（棋钟扣时对象）
+
+  /// 沙盘是否可用：残局已有研究模式、暗棋沙盘会泄露暗子，均不提供
+  bool get _sandboxAllowed => !_isEndgame && !_board.isDarkMode;
+
   /// 玩家执子颜色与 AI 执子颜色：AI 恒为玩家对侧，红方始终先行
   /// 残局模式下玩家恒为题面先行方（_egPlayerColor），AI 接管时执其对侧
   ChessColor get _humanColor => _isEndgame ? _egPlayerColor : widget.humanColor;
@@ -204,7 +217,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 存档不立即消费——中途退出后下次仍可从存档继续，续至终局时随
   /// append 自动删除旧存档（见 GameRecordService）
   void _saveSaveSlot() {
-    if (_isGameOver || _isAiThinking || _board.history.isEmpty) return;
+    // 沙盘中禁存：history 含推演着法，会污染存档（按钮同步置灰兑底）
+    if (_isGameOver || _sandbox || _isAiThinking || _board.history.isEmpty) {
+      return;
+    }
     final now = DateTime.now();
     GameRecordService.saveSlot(
       GameRecord(
@@ -302,8 +318,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
     _lastTickMs = now;
     if (delta <= 0) return;
     ChessColor? loser;
+    // 沙盘扣时对象：恒扣实战行棋方（沙盘推演视同该玩家思考，另一方钟暂停），
+    // 非沙盘按当前行方
+    final payer = _sandbox ? _sandboxRealTurn : _currentTurn;
     if (_matchOn) {
-      if (_currentTurn == ChessColor.red) {
+      if (payer == ChessColor.red) {
         _matchRemMsRed -= delta;
         if (_matchRemMsRed <= 0) {
           _matchRemMsRed = 0;
@@ -321,10 +340,21 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _stepRemMs -= delta;
       if (_stepRemMs <= 0) {
         _stepRemMs = 0;
-        loser = _currentTurn; // 轮到谁没走完谁负
+        loser = payer; // 轮到谁没走完谁负
       }
     }
     setState(() {}); // 刷新倒计时显示
+    // 沙盘 10 秒自动退出线：扣时方的总时长或单步钟触线即先退回实战定夺
+    // （0 秒判负照旧）；大后台 delta 一步跨过两线时也先退沙盘再判负，
+    // 保证历史记录不会混入沙盘着法
+    if (_sandbox &&
+        (loser != null ||
+            (_matchOn &&
+                (payer == ChessColor.red ? _matchRemMsRed : _matchRemMsBlack) <=
+                    kSandboxExitMs) ||
+            (_stepOn && _stepRemMs <= kSandboxExitMs))) {
+      _exitSandbox(byTimeout: true);
+    }
     if (loser != null) {
       final loserName = loser == ChessColor.red ? '红方' : '黑方';
       final winner = loser == ChessColor.red
@@ -357,9 +387,11 @@ class _ChessGamePageState extends State<ChessGamePage> {
     );
   }
 
-  /// 单侧棋钟卡片：[color] 阵营；当前行方描边高亮，临低时限变红警示
+  /// 单侧棋钟卡片：[color] 阵营；当前扣时方描边高亮（沙盘中为实战行棋方，
+  /// 非沙盘的当前行方），临低时限变红警示
   Widget _buildClockChip(ChessColor color) {
-    final isMover = !_isGameOver && _currentTurn == color;
+    final payer = _sandbox ? _sandboxRealTurn : _currentTurn;
+    final isMover = !_isGameOver && payer == color;
     final baseCol = color == ChessColor.red ? Colors.red : Colors.black87;
     final name = color == ChessColor.red ? '红方' : '黑方';
     final matchMs = color == ChessColor.red ? _matchRemMsRed : _matchRemMsBlack;
@@ -417,6 +449,90 @@ class _ChessGamePageState extends State<ChessGamePage> {
         ),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: texts),
+    );
+  }
+
+  /// 进入沙盘：记录实战基点与行棋方，作废在途 AI 搜索；棋钟不停（继续扣
+  /// 实战行棋方），临 10 秒线内不开沙盘——开了下个 tick 就会被自动退出
+  void _enterSandbox() {
+    if (_sandbox || _isGameOver || !_sandboxAllowed) return;
+    if (_isAiThinking || _isHintThinking) return; // 在途搜索中不进，状态不稳定
+    if (_clockOn) {
+      final rem = _currentTurn == ChessColor.red
+          ? _matchRemMsRed
+          : _matchRemMsBlack;
+      if ((_matchOn && rem <= kSandboxExitMs) ||
+          (_stepOn && _stepRemMs <= kSandboxExitMs)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('棋钟仅剩 10 秒内，来不及开沙盘了'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+        return;
+      }
+    }
+    _aiGeneration++; // 作废在途 AI 搜索，退沙盘后轮到 AI 时补触发
+    setState(() {
+      _sandbox = true;
+      _sandboxBasePly = _board.history.length;
+      _sandboxRealTurn = _currentTurn;
+      _selectedPoint = null;
+      _hintMove = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _clockOn
+              ? '沙盘推演：双方手走不记实战结果，棋钟照走扣${_sandboxRealTurn == ChessColor.red ? '红方'
+                          : '黑方'}，剩 10 秒自动退出'
+              : '沙盘推演：双方手走，退出时自动恢复实战局面',
+        ),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  /// 退出沙盘：逐条 undo 回退推演着法至进入点（实战态含长将键历史自动复原），
+  /// 行方交还实战方；单步钟不重置——沙盘期间一直在扣实战行棋方的时间；
+  /// [byTimeout] 为棋钟触线自动退出，额外提示回归实战
+  void _exitSandbox({bool byTimeout = false}) {
+    if (!_sandbox) return;
+    _aiGeneration++;
+    setState(() {
+      while (_board.history.length > _sandboxBasePly) {
+        _board.undoMove();
+      }
+      _sandbox = false;
+      _selectedPoint = null;
+      _hintMove = null;
+      _currentTurn = _sandboxRealTurn;
+    });
+    if (byTimeout) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('棋钟仅剩 10 秒：已自动退出沙盘，回实战定夺！'),
+          duration: Duration(seconds: 3),
+        ),
+      );
+    }
+    // 退出后实战恰轮到 AI（进入时被打断或未走）则补触发一手
+    if (!_isGameOver && _enginePlaysForOpponent && _currentTurn == _aiColor) {
+      Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
+    }
+  }
+
+  /// 沙盘内走子后仅提示将死/困毙（不判终局不写记录），由推演者自行悔棋
+  /// 或继续摆弄，退沙盘回实战
+  void _sandboxNotifyMate() {
+    if (!_board.isCheckmated(_currentTurn)) return;
+    final loserName = _currentTurn == ChessColor.red ? '红方' : '黑方';
+    final mate = _board.isKingInCheck(_currentTurn);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('沙盘：$loserName${mate ? '被将死' : '被困毙'}（仅推演，不计实战）'),
+        duration: const Duration(seconds: 2),
+      ),
     );
   }
 
@@ -1352,6 +1468,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _hintMove = null; // 重开作废旧支招
       _currentTurn = ChessColor.red;
       _isGameOver = false;
+      _sandbox = false; // 重开丢弃沙盘推演态（整局已重置，无需再回退）
       _initClock(); // 重开按当前设置重置棋钟（满时长）
     });
     _maybeTriggerAiOpening(); // 玩家执黑时，重开后仍由 AI（红）先行
@@ -1408,9 +1525,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
   /// 重复禁走是否约束本页玩家选着：暗棋豁免（将军信息不可靠）、
   /// 设置 limit=0 关闭、残局正解线内以棋谱为准不过滤（偏离后 AI 接管即生效）、
-  /// 研究模式豁免（允许回环摆弄）
+  /// 研究模式豁免（允许回环摆弄）、沙盘豁免（推演可自由回环，键历史退盘即复原）
   bool get _repeatFilterOn =>
       !_board.isDarkMode &&
+      !_sandbox &&
       AppSettings.instance.perpetualCheckLimit > 0 &&
       !(_isEndgame && (!_egOffBook || _egResearch));
 
@@ -1431,10 +1549,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 流程：未选中 → 选中己方棋子；已选中 → 点自身取消 / 点合法目标走子 /
   /// 点己方其他棋子切换选中 / 其余（空点、不可达敌子）取消选中
   void _handleTap(TapDownDetails details, BuildContext context) {
-    // 游戏结束、轮到引擎接手的对手（常规人机 AI 侧 / 残局偏离后）或对手棋谱
-    // 应着在途窗口时，忽略玩家点击
+    // 游戏结束、轮到引擎接手的对手（常规人机 AI 侧 / 残局偏离后，沙盘中
+    // 双方均玩家手走不受此限）或对手棋谱应着在途窗口时，忽略玩家点击
     if (_isGameOver ||
-        (_enginePlaysForOpponent && _currentTurn == _aiColor) ||
+        (!_sandbox &&
+            _enginePlaysForOpponent &&
+            _currentTurn == _aiColor) ||
         (_isEndgame && _egAwaitReply)) {
       return;
     }
@@ -1504,8 +1624,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _currentTurn = _currentTurn == ChessColor.red
             ? ChessColor.black
             : ChessColor.red;
-        _reanchorClock(); // 行方交接：重置单步钟并锚定墙钟
-        _checkGameOver();
+        if (_sandbox) {
+          // 沙盘：不交接棋钟（单步钟继续扣实战行棋方）、不判终局只提示杀棋
+          _sandboxNotifyMate();
+        } else {
+          _reanchorClock(); // 行方交接：重置单步钟并锚定墙钟
+          _checkGameOver();
+        }
         _afterMove();
         return;
       }
@@ -1521,8 +1646,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _selectedPoint = null;
     });
 
-    // 走子后轮到引擎接手的对手 → 触发 AI 搜索（人机模式 / 残局偏离后）
-    if (!_isGameOver && _enginePlaysForOpponent && _currentTurn == _aiColor) {
+    // 走子后轮到引擎接手的对手 → 触发 AI 搜索（人机模式 / 残局偏离后；
+    // 沙盘中 AI 全程不介入）
+    if (!_sandbox &&
+        !_isGameOver &&
+        _enginePlaysForOpponent &&
+        _currentTurn == _aiColor) {
       Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
     }
   }
@@ -1533,6 +1662,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   void _makeAIMove() async {
     if (!mounted) return;
     if (_isGameOver || !_enginePlaysForOpponent) return;
+    if (_sandbox) return; // 沙盘中 AI 不介入（退沙盘后若轮到 AI 会补触发）
     if (_currentTurn != _aiColor) return;
     if (_isAiThinking) return; // 避免重复触发并行搜索
 
@@ -1622,8 +1752,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
     if (_isGameOver || _isHintThinking) return;
-    if (_enginePlaysForOpponent && _currentTurn == _aiColor) {
-      return; // 轮到引擎接手的对手时无招可支
+    if (!_sandbox &&
+        _enginePlaysForOpponent &&
+        _currentTurn == _aiColor) {
+      return; // 轮到引擎接手的对手时无招可支（沙盘中双方均玩家手走，可支）
     }
 
     final hintColor = _currentTurn;
@@ -1678,6 +1810,20 @@ class _ChessGamePageState extends State<ChessGamePage> {
   void _undo() {
     if (_isEndgame) {
       _undoEndgame();
+      return;
+    }
+    if (_sandbox) {
+      // 沙盘悔棋：只撤推演着且不退过进入点；棋钟不重置不交接
+      // （沙盘期间一直在扣实战行棋方， undo 不影响扣时对象）
+      if (_board.history.length <= _sandboxBasePly) return;
+      setState(() {
+        _board.undoMove();
+        _selectedPoint = null;
+        _hintMove = null;
+        _currentTurn = _currentTurn == ChessColor.red
+            ? ChessColor.black
+            : ChessColor.red;
+      });
       return;
     }
     _aiGeneration++; // 作废 AI 正在思考中的搜索结果，防止悔棋后旧结果落盘
@@ -1758,6 +1904,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
     // 根据模式与难度生成顶部标题文案（残局开启研究时标注「研究」）
     final String modeTitle = _isEndgame
         ? '${_egResearch ? '研究' : '残局'}·${widget.endgame!.title}'
+        : _sandbox
+        ? '沙盘推演'
         : _board.isDarkMode
         ? '暗象棋'
         : (widget.isPvP ? '人人对战' : '人机对战 (${_getDifficultyText()})');
@@ -1830,6 +1978,15 @@ class _ChessGamePageState extends State<ChessGamePage> {
                           ),
                           const SizedBox(width: 6),
                         ],
+                        // 沙盘态小徽标：明示当前盘面是推演分支而非实战
+                        if (_sandbox) ...[
+                          Icon(
+                            Icons.science,
+                            size: 15,
+                            color: Colors.teal.shade700,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
                         Icon(Icons.circle, color: turnColor, size: 16),
                         const SizedBox(width: 6),
                         Text(
@@ -1877,8 +2034,16 @@ class _ChessGamePageState extends State<ChessGamePage> {
                   margin: const EdgeInsets.all(16),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE8C39E),
-                    border: Border.all(color: Colors.brown.shade800, width: 4),
+                    // 沙盘态：木色底与棕框改冷色压暗，与实战盘面一眼区分
+                    color: _sandbox
+                        ? const Color(0xFFD7CFC0)
+                        : const Color(0xFFE8C39E),
+                    border: Border.all(
+                      color: _sandbox
+                          ? Colors.teal.shade300
+                          : Colors.brown.shade800,
+                      width: 4,
+                    ),
                     boxShadow: const [
                       BoxShadow(blurRadius: 10, color: Colors.black26),
                     ],
@@ -1887,12 +2052,31 @@ class _ChessGamePageState extends State<ChessGamePage> {
                     builder: (context, constraints) {
                       return GestureDetector(
                         onTapDown: (details) => _handleTap(details, context),
-                        child: ChessBoardWidget(
-                          board: _board,
-                          selectedPoint: _selectedPoint,
-                          legalMoves: legalMoves,
-                          flip: _flipped,
-                          hintMove: _hintMove,
+                        child: Stack(
+                          fit: StackFit.passthrough,
+                          children: [
+                            ChessBoardWidget(
+                              board: _board,
+                              selectedPoint: _selectedPoint,
+                              legalMoves: legalMoves,
+                              flip: _flipped,
+                              hintMove: _hintMove,
+                            ),
+                            // 沙盘遮罩：整面盘面压暗强化「非实战」感知；
+                            // IgnorePointer 让点击穿透，推演走子不受影响
+                            if (_sandbox)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: Colors.blueGrey.withValues(
+                                        alpha: 0.18,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       );
                     },
@@ -1943,10 +2127,32 @@ class _ChessGamePageState extends State<ChessGamePage> {
                             onPressed:
                             _isGameOver ||
                                 _isHintThinking ||
-                                (!widget.isPvP && _currentTurn == _aiColor)
+                                (!widget.isPvP &&
+                                    !_sandbox &&
+                                    _currentTurn == _aiColor)
                                 ? null
                                 : _showHint,
                           ),
+                          // 沙盘开关（仅常规对局，残局有研究、暗棋防泄暗子）：
+                          // 从当前实战局面分支手走推演，退出自动回退恢复实战态；
+                          // 棋钟照走扣实战行棋方，剩 10 秒自动退出
+                          if (_sandboxAllowed)
+                            IconButton(
+                              icon: Icon(
+                                Icons.science,
+                                color: _sandbox ? Colors.teal : null,
+                              ),
+                              tooltip: _sandbox
+                                  ? '退出沙盘（恢复实战局面）'
+                                  : '沙盘推演（从当前局面分支试走）',
+                              onPressed: _isGameOver ||
+                                  _isAiThinking ||
+                                  _isHintThinking
+                                  ? null
+                                  : () => _sandbox
+                                        ? _exitSandbox()
+                                        : _enterSandbox(),
+                            ),
                           // 研究模式开关（仅残局）：开启后双方由玩家手走，
                           // 棋谱/AI 摘除、不记通关；关闭则确认后本题重开
                           if (_isEndgame)
@@ -2001,7 +2207,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
                             icon: const Icon(Icons.save),
                             tooltip: '保存本局（存档）',
                             onPressed: (
-                                _isGameOver || _isAiThinking ||
+                                _isGameOver || _sandbox || _isAiThinking ||
                                     _board.history.isEmpty
                             )
                                 ? null
@@ -2022,7 +2228,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
                               ),
                               tooltip: '求和',
                               onPressed:
-                              (_isGameOver ||
+                              (_isGameOver || _sandbox ||
                                   _isAiThinking ||
                                   (_isEndgame && _egAwaitReply))
                                   ? null
@@ -2036,7 +2242,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
                               ),
                               tooltip: '认输（投子判负）',
                               onPressed:
-                              (_isGameOver ||
+                              (_isGameOver || _sandbox ||
                                   _isAiThinking ||
                                   (_isEndgame && _egAwaitReply))
                                   ? null
@@ -2052,11 +2258,15 @@ class _ChessGamePageState extends State<ChessGamePage> {
                       ),
                     ),
                   ),
-                  // 悔棋主按钮（无历史走法时禁用）：终局后点击即复活本局
+                  // 悔棋主按钮（无历史走法时禁用）：终局后点击即复活本局；
+                  // 沙盘中以进入点为底线（不可退过实战局面）
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: FilledButton.icon(
-                      onPressed: _board.history.isEmpty ? null : _undo,
+                      onPressed: _board.history.length <=
+                              (_sandbox ? _sandboxBasePly : 0)
+                          ? null
+                          : _undo,
                       icon: const Icon(Icons.undo),
                       label: const Text('悔棋'),
                       style: FilledButton.styleFrom(
