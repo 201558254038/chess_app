@@ -32,6 +32,10 @@ class GameRecord {
   final String reason; // 胜利原因（吃将胜利！/ 绝杀！…）；存档局为“对局中”
   final List<int> initialPieceData; // 初始盘面快照（encodePieceSnapshot 的 360 int）
   final List<List<int>> moves; // 走子序列，每步 [起行, 起列, 终行, 终列]
+  // 人人局棋钟存档：存档时刻红/黑各自剩余总秒数（无棋钟/人机局为 null）；
+  // 仅进行中的存档位需要，续局时据此恢复棋钟继续走；旧记录缺字段=null
+  final int? redRemSec;
+  final int? blackRemSec;
 
   GameRecord({
     required this.id,
@@ -45,6 +49,8 @@ class GameRecord {
     required this.reason,
     required this.initialPieceData,
     required this.moves,
+    this.redRemSec,
+    this.blackRemSec,
   });
 
   /// 局面对人标签（列表/回放页标题共用）
@@ -90,6 +96,9 @@ class GameRecord {
     'reason': reason,
     'init': initialPieceData,
     'moves': moves,
+    // 仅棋钟存档写键，普通/终局记录不膨胀
+    if (redRemSec != null) 'redRem': redRemSec,
+    if (blackRemSec != null) 'blackRem': blackRemSec,
   };
 
   factory GameRecord.fromJson(Map<String, dynamic> json) => GameRecord(
@@ -110,6 +119,8 @@ class GameRecord {
     moves: (json['moves'] as List)
         .map((step) => (step as List).cast<int>())
         .toList(),
+    redRemSec: json['redRem'] as int?,
+    blackRemSec: json['blackRem'] as int?,
   );
 }
 

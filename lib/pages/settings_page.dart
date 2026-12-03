@@ -95,6 +95,59 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
+            // 棋钟（仅人人对战生效）：对战时长与单步时长两套独立限时，各自开关
+            Card(
+              color: Colors.brown.shade50,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    secondary: const Icon(Icons.hourglass_bottom, size: 28),
+                    title: const Text('对战时长（人人局）'),
+                    subtitle: const Text('双方各有单边总时长，用完判负；仅人人对战生效'),
+                    value: AppSettings.instance.matchClockEnabled,
+                    onChanged: AppSettings.instance.setMatchClockEnabled,
+                  ),
+                  if (AppSettings.instance.matchClockEnabled)
+                    _OptionRow(
+                      icon: Icons.schedule,
+                      title: '单边总时长',
+                      subtitle: '每方整局的思考时间池（开局起算、轮到自己时倒数）',
+                      options: const [
+                        (5, '5 分钟'),
+                        (10, '10 分钟'),
+                        (20, '20 分钟'),
+                        (30, '30 分钟'),
+                      ],
+                      selected: AppSettings.instance.matchMinutes,
+                      onSelect: AppSettings.instance.setMatchMinutes,
+                    ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.speed, size: 28),
+                    title: const Text('单步时长（人人局）'),
+                    subtitle: const Text('每步须在时限内走完，超时判负；仅人人对战生效'),
+                    value: AppSettings.instance.stepClockEnabled,
+                    onChanged: AppSettings.instance.setStepClockEnabled,
+                  ),
+                  if (AppSettings.instance.stepClockEnabled)
+                    _OptionRow(
+                      icon: Icons.timer_outlined,
+                      title: '单步时限',
+                      subtitle: '每步最长的行棋时间，每走一步重置',
+                      options: const [
+                        (15, '15 秒'),
+                        (30, '30 秒'),
+                        (60, '60 秒'),
+                        (90, '90 秒'),
+                      ],
+                      selected: AppSettings.instance.stepSeconds,
+                      onSelect: AppSettings.instance.setStepSeconds,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
             // 存档备份（剪贴板往返）：覆盖安装本就保数据，此卡片专为
             // 卸载重装/换设备场景兼容——先导出存好，装完导入即恢复
             Card(

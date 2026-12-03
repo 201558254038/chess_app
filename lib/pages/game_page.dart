@@ -1,6 +1,7 @@
 // 象棋对战主页面
 // 承载对局编排：棋盘渲染装配、触摸命中、走子/悔棋、AI 触发与结果校验、胜负判定
 
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -87,6 +88,21 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 跳转回放页作为数据源；与历史页打开同一局完全同源）
   GameRecord? _lastRecord;
 
+  // —— 棋钟（仅人人对战、非残局时生效；开关与时长在开局瞬间从设置定格，
+  // 局中不随设置页变动）。两套独立限时：对战时长（单边总时长池）与
+  // 单步时长（每步截止），任一先耗尽即该方超时判负。
+  bool _matchOn = false; // 本局是否启用对战时长
+  bool _stepOn = false; // 本局是否启用单步时限
+  int _matchRemMsRed = 0; // 红方剩余总时长（毫秒）
+  int _matchRemMsBlack = 0; // 黑方剩余总时长（毫秒）
+  int _stepLimitMs = 0; // 单步时限（毫秒）
+  int _stepRemMs = 0; // 当前行棋方单步剩余（毫秒）
+  int _lastTickMs = 0; // 上次 tick 的毫秒时间戳（按真实墙钟跨后台扣时的基准）
+  Timer? _clockTimer; // 周期 tick（500ms 刷 UI 与扣时）
+
+  /// 本局棋钟是否激活（任一限时开关开启）
+  bool get _clockOn => _matchOn || _stepOn;
+
   /// 玩家执子颜色与 AI 执子颜色：AI 恒为玩家对侧，红方始终先行
   /// 残局模式下玩家恒为题面先行方（_egPlayerColor），AI 接管时执其对侧
   ChessColor get _humanColor => _isEndgame ? _egPlayerColor : widget.humanColor;
@@ -155,6 +171,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
     // 固化开局盘面：暗棋布局随机，回放必须从真实起点重建（重开时在
     // _resetGame 里重新捕获）
     _initialPieceData = _board.encodePieceSnapshot();
+    _initClock();
     _maybeTriggerAiOpening();
   }
 
@@ -176,6 +193,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
     _currentTurn = _board.history.length.isEven
         ? ChessColor.red
         : ChessColor.black;
+    // 续局恢复棋钟：存档带了双方剩余秒数则据此续走，否则按当前设置取满时长
+    _initClock(redSec: record.redRemSec, blackSec: record.blackRemSec);
     if (!widget.isPvP && _currentTurn == _aiColor) {
       Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
     }
@@ -203,6 +222,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
           for (final r in _board.history)
             [r.move.from.x, r.move.from.y, r.move.to.x, r.move.to.y],
         ],
+        // 棋钟存档：写入当前双方剩余秒数（向上取整），未开时长存 null
+        redRemSec: _matchOn ? (_matchRemMsRed / 1000).ceil() : null,
+        blackRemSec: _matchOn ? (_matchRemMsBlack / 1000).ceil() : null,
       ),
     );
     ScaffoldMessenger.of(context).showSnackBar(
@@ -221,8 +243,186 @@ class _ChessGamePageState extends State<ChessGamePage> {
     }
   }
 
+  // =========================================================================
+  // 棋钟（仅人人对战、非残局）
+  // =========================================================================
+
+  /// 依设置定格本局棋钟开关并从满时长起算；[redSec]/[blackSec] 为存档续局
+  /// 恢复的双方剩余秒数（null = 新开一局取满时长）。
+  /// 开关只在开局瞬间读取一次：局中改设置不影响本局，仅下一局生效
+  void _initClock({int? redSec, int? blackSec}) {
+    _matchOn =
+        widget.isPvP && !_isEndgame && AppSettings.instance.matchClockEnabled;
+    _stepOn =
+        widget.isPvP && !_isEndgame && AppSettings.instance.stepClockEnabled;
+    if (!_clockOn) {
+      _stopClock();
+      return;
+    }
+    final fullMs = AppSettings.instance.matchMinutes * 60 * 1000;
+    _stepLimitMs = AppSettings.instance.stepSeconds * 1000;
+    _matchRemMsRed = redSec != null ? redSec * 1000 : fullMs;
+    _matchRemMsBlack = blackSec != null ? blackSec * 1000 : fullMs;
+    _stepRemMs = _stepLimitMs;
+    _lastTickMs = DateTime.now().millisecondsSinceEpoch;
+    _startTicker();
+  }
+
+  void _startTicker() {
+    _clockTimer?.cancel();
+    _clockTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => _tickClock(),
+    );
+  }
+
+  /// 停钟并清空计时器（终局/重开/销毁/存档关闭时调用，幂等）
+  void _stopClock() {
+    _clockTimer?.cancel();
+    _clockTimer = null;
+  }
+
+  /// 行方切换（落子/悔棋）时重置单步钟并锚定墙钟；对战时长池不受影响。
+  /// 在已有 setState 闭包内调用，不再嵌套 setState
+  void _reanchorClock() {
+    if (!_clockOn) return;
+    _stepRemMs = _stepLimitMs;
+    _lastTickMs = DateTime.now().millisecondsSinceEpoch;
+  }
+
+  /// 周期 tick：按真实墙钟增量扣时（delta 为距上次 tick 的实际毫秒，跨后台
+  /// 挂起会在恢复后首个 tick 一次性扣除，符合棋钟墙钟口径）；命中即超时判负
+  void _tickClock() {
+    if (!mounted || _isGameOver) {
+      _stopClock();
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final delta = now - _lastTickMs;
+    _lastTickMs = now;
+    if (delta <= 0) return;
+    ChessColor? loser;
+    if (_matchOn) {
+      if (_currentTurn == ChessColor.red) {
+        _matchRemMsRed -= delta;
+        if (_matchRemMsRed <= 0) {
+          _matchRemMsRed = 0;
+          loser = ChessColor.red;
+        }
+      } else {
+        _matchRemMsBlack -= delta;
+        if (_matchRemMsBlack <= 0) {
+          _matchRemMsBlack = 0;
+          loser = ChessColor.black;
+        }
+      }
+    }
+    if (loser == null && _stepOn) {
+      _stepRemMs -= delta;
+      if (_stepRemMs <= 0) {
+        _stepRemMs = 0;
+        loser = _currentTurn; // 轮到谁没走完谁负
+      }
+    }
+    setState(() {}); // 刷新倒计时显示
+    if (loser != null) {
+      final loserName = loser == ChessColor.red ? '红方' : '黑方';
+      final winner = loser == ChessColor.red
+          ? ChessColor.black
+          : ChessColor.red;
+      _showWinnerDialog(winner, reason: '超时判负！$loserName用时耗尽');
+    }
+  }
+
+  /// 棋钟剩余毫秒 → mm:ss（向上取整，避免残秒显示为 0:00 造成已超时错觉）
+  String _fmtClock(int ms) {
+    final totalSec = (ms <= 0 ? 0 : (ms / 1000).ceil());
+    return '${totalSec ~/ 60}:${(totalSec % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// 顶部棋钟栏（仅 _clockOn 时渲染）：左右分列红/黑双方，当前行方高亮；
+  /// 开对战时长显本方剩余总时长，开单步时长额外在当前行方旁显单步倒计时
+  Widget _buildClockBar() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      color: Colors.brown.shade50,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          _buildClockChip(ChessColor.red),
+          _buildClockChip(ChessColor.black),
+        ],
+      ),
+    );
+  }
+
+  /// 单侧棋钟卡片：[color] 阵营；当前行方描边高亮，临低时限变红警示
+  Widget _buildClockChip(ChessColor color) {
+    final isMover = !_isGameOver && _currentTurn == color;
+    final baseCol = color == ChessColor.red ? Colors.red : Colors.black87;
+    final name = color == ChessColor.red ? '红方' : '黑方';
+    final matchMs = color == ChessColor.red ? _matchRemMsRed : _matchRemMsBlack;
+
+    final texts = <Widget>[
+      Text(
+        name,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.bold,
+          color: baseCol,
+        ),
+      ),
+      const SizedBox(width: 8),
+    ];
+    if (_matchOn) {
+      final low = matchMs <= 30 * 1000;
+      texts.add(
+        Text(
+          _fmtClock(matchMs),
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: low ? Colors.redAccent : baseCol,
+          ),
+        ),
+      );
+    }
+    if (_stepOn && isMover) {
+      final lowStep = _stepRemMs <= 10 * 1000;
+      if (_matchOn) texts.add(const SizedBox(width: 8));
+      texts.add(
+        Text(
+          _matchOn ? '步 ${_fmtClock(_stepRemMs)}' : _fmtClock(_stepRemMs),
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: lowStep ? Colors.redAccent : Colors.brown.shade700,
+          ),
+        ),
+      );
+    } else if (_stepOn && !_matchOn) {
+      // 仅开单步时非行方无倒计时可显，占位保持两侧对齐
+      texts.add(Text('—', style: TextStyle(fontSize: 18, color: baseCol)));
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: isMover ? Colors.white.withValues(alpha: 0.55) : null,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isMover ? baseCol : Colors.transparent,
+          width: 1.5,
+        ),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: texts),
+    );
+  }
+
   @override
   void dispose() {
+    _stopClock();
     // 不销毁 SoundService 静态播放器：页面异步销毁可能晚于新一局 initState，
     // 销毁后 _initialized 仍为 true 不会重建，导致新一局音效永久失效
     super.dispose();
@@ -360,6 +560,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 查看盘面并通过悔棋复活本局（见 _undo 的终局复活分支）
   /// [winner] 获胜方颜色，[reason] 胜利原因说明
   void _showWinnerDialog(ChessColor winner, {required String reason}) {
+    _stopClock(); // 终局停钟（超时路径已由 tick 触发，此处幂等）
     _isGameOver = true;
     _lastRecord = _saveGameRecord(winner, reason); // 终局写入历史并缓存供复盘跳转
     // 根据模式显示不同的胜利文案（人机模式按 AI 侧标注 AI/你）
@@ -442,6 +643,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 弹出和棋结算对话框：无胜方，同样写历史记录（isDraw）并提供“再来一局”；
   /// 右上角×仅关窗回棋盘（终局态保留，可悔棋复活），与胜负结算窗同构
   void _showDrawDialog({required String reason}) {
+    _stopClock(); // 终局停钟
     _isGameOver = true;
     _lastRecord = _saveGameRecord(null, reason, isDraw: true); // 和棋写历史并缓存供复盘
 
@@ -1150,6 +1352,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _hintMove = null; // 重开作废旧支招
       _currentTurn = ChessColor.red;
       _isGameOver = false;
+      _initClock(); // 重开按当前设置重置棋钟（满时长）
     });
     _maybeTriggerAiOpening(); // 玩家执黑时，重开后仍由 AI（红）先行
   }
@@ -1301,6 +1504,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _currentTurn = _currentTurn == ChessColor.red
             ? ChessColor.black
             : ChessColor.red;
+        _reanchorClock(); // 行方交接：重置单步钟并锚定墙钟
         _checkGameOver();
         _afterMove();
         return;
@@ -1521,6 +1725,13 @@ class _ChessGamePageState extends State<ChessGamePage> {
       }
     });
 
+    // 悔棋后行方可能变更：重置单步钟并锚定墙钟；若之前因终局（超时/复活）
+    // 停过钟、现又回到进行中则重新起走（棋钟仅人人局激活）
+    if (_clockOn) {
+      _reanchorClock();
+      if (!_isGameOver) _startTicker();
+    }
+
     // 终局复活后一般恰轮到玩家；极端情形（如一着速败局）轮到 AI 时补触发一手
     if (!widget.isPvP && !_isGameOver && _currentTurn == _aiColor) {
       Future.delayed(const Duration(milliseconds: 300), () => _makeAIMove());
@@ -1640,6 +1851,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
               ],
             ),
           ),
+
+          // 棋钟栏（仅人人局且开启任一限时时显示）
+          if (_clockOn) _buildClockBar(),
 
           // 局面评估横条：红左黑右、等分=均势、红优红多（暗棋不提供，默认收起）
           if (!_board.isDarkMode && _showEvalBar)

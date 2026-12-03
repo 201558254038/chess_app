@@ -23,6 +23,12 @@ class AppSettings extends ChangeNotifier {
   static const String kBookEnabled = 'book_enabled';
   static const String kAiTimeMultiplier = 'ai_time_multiplier';
   static const String kPerpetualCheckLimit = 'perpetual_check_limit';
+  // 棋钟（仅人人对战生效）：对战时长总开关/单边总时长（分钟）、
+  // 单步时长总开关/单步时限（秒）；默认全关 = 历史行为（不计时）
+  static const String kMatchClockEnabled = 'match_clock_enabled';
+  static const String kMatchMinutes = 'match_minutes';
+  static const String kStepClockEnabled = 'step_clock_enabled';
+  static const String kStepSeconds = 'step_seconds';
 
   /// null 表示持久化不可用（仅内存生效，不丢功能）
   SharedPreferences? _prefs;
@@ -54,6 +60,26 @@ class AppSettings extends ChangeNotifier {
   /// 2 = 第 3 次禁（严格），0 = 关闭规则（允许重复将军，对红黑双方对称取消）
   int get perpetualCheckLimit => _perpetualCheckLimit;
 
+  bool _matchClockEnabled = false;
+
+  /// 对战时长开关（人人局专属）：开则双方各有单边总时长池、用完判负；默认关
+  bool get matchClockEnabled => _matchClockEnabled;
+
+  int _matchMinutes = 10;
+
+  /// 单边总时长（分钟），仅 [matchClockEnabled] 为真时生效
+  int get matchMinutes => _matchMinutes;
+
+  bool _stepClockEnabled = false;
+
+  /// 单步时长开关（人人局专属）：开则每步须在 [stepSeconds] 秒内走完，超时判负；默认关
+  bool get stepClockEnabled => _stepClockEnabled;
+
+  int _stepSeconds = 30;
+
+  /// 单步时限（秒），仅 [stepClockEnabled] 为真时生效
+  int get stepSeconds => _stepSeconds;
+
   /// 应用启动时加载已存设置；失败保持默认值且不抛出（不阻塞首帧）
   static Future<void> load() async {
     try {
@@ -65,6 +91,10 @@ class AppSettings extends ChangeNotifier {
       instance._bookEnabled = prefs.getBool(kBookEnabled) ?? true;
       instance._aiTimeMultiplier = prefs.getDouble(kAiTimeMultiplier) ?? 1.0;
       instance._perpetualCheckLimit = prefs.getInt(kPerpetualCheckLimit) ?? 3;
+      instance._matchClockEnabled = prefs.getBool(kMatchClockEnabled) ?? false;
+      instance._matchMinutes = prefs.getInt(kMatchMinutes) ?? 10;
+      instance._stepClockEnabled = prefs.getBool(kStepClockEnabled) ?? false;
+      instance._stepSeconds = prefs.getInt(kStepSeconds) ?? 30;
     } catch (_) {
       // 测试环境/平台不支持：用内存默认值，设置功能仅本次进程内生效
     }
@@ -107,6 +137,38 @@ class AppSettings extends ChangeNotifier {
     if (_perpetualCheckLimit == value) return;
     _perpetualCheckLimit = value;
     _prefs?.setInt(kPerpetualCheckLimit, value);
+    notifyListeners();
+  }
+
+  /// 设置对战时长开关（下一局生效 + 持久化）
+  void setMatchClockEnabled(bool value) {
+    if (_matchClockEnabled == value) return;
+    _matchClockEnabled = value;
+    _prefs?.setBool(kMatchClockEnabled, value);
+    notifyListeners();
+  }
+
+  /// 设置单边总时长分钟（下一局生效 + 持久化）
+  void setMatchMinutes(int value) {
+    if (_matchMinutes == value) return;
+    _matchMinutes = value;
+    _prefs?.setInt(kMatchMinutes, value);
+    notifyListeners();
+  }
+
+  /// 设置单步时长开关（下一局生效 + 持久化）
+  void setStepClockEnabled(bool value) {
+    if (_stepClockEnabled == value) return;
+    _stepClockEnabled = value;
+    _prefs?.setBool(kStepClockEnabled, value);
+    notifyListeners();
+  }
+
+  /// 设置单步时限秒（下一局生效 + 持久化）
+  void setStepSeconds(int value) {
+    if (_stepSeconds == value) return;
+    _stepSeconds = value;
+    _prefs?.setInt(kStepSeconds, value);
     notifyListeners();
   }
 }
