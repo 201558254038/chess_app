@@ -5,6 +5,8 @@
 
 **版本：v1.0.32 (build 33)**
 
+**Copyright © 2026 river-song** · 本项目采用 [AGPL-3.0](LICENSE) 协议开源，完整条款见 [LICENSE](LICENSE)。
+
 ## ✨ 功能特性
 
 ### 🎮 完整象棋规则
@@ -440,8 +442,10 @@ keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk
 
 ## 📄 许可证
 
-MIT License
+本项目基于 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）开源。
+
+> 简言之：你可以自由使用、研究、修改和分发本项目的源码；但任何修改版或以本项目为基础的服务（**包括通过网络对外提供的服务**），都必须以相同协议（AGPL-3.0）开放完整源码，并保留版权声明。详见 [LICENSE](LICENSE)。
 
 ## 👨‍💻 作者
 
-Chess App Development Team
+river-song
