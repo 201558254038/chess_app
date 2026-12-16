@@ -678,13 +678,21 @@ class ChessAI {
   /// 强制双方变着，从根上杜绝长考空转拖不死对局
   static const int kRepeatLimitDefault = 3;
 
+  /// 人机局 AI 侧专用的重复禁走阈值（较玩家更严）：1 = 只要该着会复现本局
+  /// 已出现过的同形（局面+行方+将军）即禁，强制 AI 不复走旧形、不靠长将/长捉
+  /// 刷重复拖局；与玩家侧设置项分开，仅约束引擎走子与 AI 侧终局裁断。
+  static const int kAiRepeatLimit = 1;
+
   /// 重复禁走裁断：逐着模拟计算“落定复合键”（局面哈希×4 + 对家行方位 +
   /// 对家被将位，与 ChessBoard.makeMove 记入 _checkKeyHistory 的编码同源），
   /// 若该键在本局历史已累计出现 [limit] 次（再走即促成第 limit+1 次同形）
   /// 则此着禁止——不再限于将军着，非将军的同形互摆同样禁，强制变着。
-  /// 例外：被将军一方的应将/躲着一律豁免判禁（官方口径长将犯方是将军方，被将方
+  /// 例外一：被将军一方的应将/躲着一律豁免判禁（官方口径长将犯方是将军方，被将方
   /// 被迫往返应将合法；禁之反使长将者受益——用户实录红马长将逼黑老将"回不去"被误禁）。
-  /// 裁断口径（贴近官方待判局面"不变作和/犯方判负"精神，不识别长捉）：
+  /// 例外二：被对方单方追捉一方的躲捉着亦豁免（见 [_isChaseEvasion]）——官方口径
+  /// 长捉犯方是捉子方，被捉子被迫往返躲避属允许着法，变着压力应落在捉方（用户实录
+  /// 红炮隔子长捉黑车，黑车"回不去"被误禁）。裁断口径（贴近官方待判局面
+  /// "不变作和/犯方判负"精神）：
   /// - 行棋方着法被禁后尚有可走 → 继续对局（playable 即可用着法集）；
   /// - 被掏空且禁集中含“将军位=1”的着 → 该方在循环中带将不肯变着 → 判负；
   /// - 被掏空且禁集全为非将着 → 双方无犯不变 → 判和。
@@ -724,7 +732,9 @@ class ChessAI {
       // 还原棋盘
       board.pieces[move.from.x][move.from.y] = movingPiece;
       board.pieces[move.to.x][move.to.y] = backup;
-      if (banned) {
+      // 达阈本欲禁，但若被移动子正被对方单方捉（躲捉）则豁免，把变着压力留给捉方
+      if (banned &&
+          !_isChaseEvasion(board, move.from.x, move.from.y, mover)) {
         if (inCheck) hasCheckBan = true;
       } else {
         playable.add(move);
@@ -756,7 +766,8 @@ class ChessAI {
   /// 单着判禁探测（供 UI 过滤玩家可选着）：口径与 [repetitionOutcome] 一致
   /// ——模拟该着落定后的复合键，历史已累计出现 [limit] 次（再走即促第
   /// limit+1 次同形）则返回 true；[limit] <= 0 或暗棋恒不禁；
-  /// 被将军一方的应将着恒不禁（同 repetitionOutcome 豁免，玩家躲将永不受阻）
+  /// 被将军一方的应将着恒不禁（同 repetitionOutcome 豁免，玩家躲将永不受阻）；
+  /// 被对方单方追捉一方的躲捉着亦恒不禁（见 [_isChaseEvasion]，玩家躲捉永不受阻）
   static bool isMoveBanned(
     ChessBoard board,
     int fr,
@@ -780,7 +791,45 @@ class ChessAI {
     final code = board.computeHash() * 4 + oppBit + (inCheck ? 1 : 0);
     board.pieces[fr][fc] = piece;
     board.pieces[tr][tc] = backup;
-    return board.checkKeyHistory.where((k) => k == code).length >= limit;
+    if (board.checkKeyHistory.where((k) => k == code).length < limit) {
+      return false;
+    }
+    // 达阈本欲禁；但若被移动子正被对方单方捉（躲捉）则豁免，与 repetitionOutcome 同口径
+    return !_isChaseEvasion(board, fr, fc, mover);
+  }
+
+  /// 判断行棋方 [mover] 从 (fr,fc) 移动的子是否为「正被对方单方追捉、这步在躲开」的子。
+  /// 判据：该子当前正被对方至少一枚非将子攻击，且它吃不到任何一枚攻击它的子
+  /// （吃得到即视为互捉/对咬，不算单方被捉，维持双方照常禁走、掏空作和）。
+  /// 仅在着法已达重复禁阈时调用（非搜索热路径），按 getLegalMoves 反查代价可接受；
+  /// 暗棋模式重复禁走整体关闭，调用方已先行短路，此处无需处理暗子近似。
+  static bool _isChaseEvasion(
+    ChessBoard board,
+    int fr,
+    int fc,
+    ChessColor mover,
+  ) {
+    final opp = mover == ChessColor.red ? ChessColor.black : ChessColor.red;
+    if (board.pieces[fr][fc] == null) return false;
+    final attackers = <Point<int>>[];
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = board.pieces[r][c];
+        if (p == null) continue;
+        if (p.type == ChessType.king) continue; // 将/帅不作捉子论
+        if (p.color != opp) continue;
+        if (board.getLegalMoves(r, c).contains(Point<int>(fr, fc))) {
+          attackers.add(Point<int>(r, c));
+        }
+      }
+    }
+    if (attackers.isEmpty) return false; // 未被攻击，非躲捉
+    // 被移动的子能吃掉任一攻击它的子 → 互捉/对咬，不算单方被捉，不豁免
+    final escapes = board.getLegalMoves(fr, fc).toSet();
+    for (final a in attackers) {
+      if (escapes.contains(a)) return false;
+    }
+    return true;
   }
 
   /// 判断 (r,c) 是否为指定颜色某种棋子的初始位（用于开局发展激励）

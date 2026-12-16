@@ -161,6 +161,15 @@ class _ChessGamePageState extends State<ChessGamePage> {
   bool get _enginePlaysForOpponent =>
       _isEndgame ? (_egOffBook && !_egResearch) : !widget.isPvP;
 
+  /// 人机局 AI 侧的重复禁走阈值：恒比玩家严——只要会复现本局已出现过的
+  /// （局面+行方+将军）同形即禁（limit=1），逼 AI 主动变着，不再靠长将/长捉
+  /// 刷重复拖死对局；玩家侧仍用设置项阈值。设置项总闸关闭（≤0）时 AI 同关。
+  /// 与 [_makeAIMove]、[_checkGameOver] 的 AI 侧裁断同源，避免走子与裁断阈不一致致 AI 卡死
+  int get _aiRepeatLimit =>
+      AppSettings.instance.perpetualCheckLimit <= 0
+      ? 0
+      : ChessAI.kAiRepeatLimit;
+
   @override
   void initState() {
     super.initState();
@@ -595,13 +604,18 @@ class _ChessGamePageState extends State<ChessGamePage> {
       return;
     }
 
-    // 4. 重复禁走裁断：未被将的行棋方全部着法被同形禁走掏空（被禁走掏空即判，
-    // 无兜底放行）——被将方应将豁免、不会走到这里；掏空者按禁集含将与否裁决：
-    // 含将即循环带将变不出→行棋方（长将犯方）判负；全为非将着互摆→双方无犯不变作和
+    // 4. 重复禁走裁断：未被将的行棋方全部着法被同形禁走清空（被禁走清空即判，
+    // 无兜底放行）——被将方应将豁免、不会走到这里；清空者按禁集含将与否裁决：
+    // 含将即循环带将变不出→行棋方（长将犯方）判负；全为非将着互摆→双方无犯不变作和。
+    // 人机局 AI 行棋方用更严的 [_aiRepeatLimit]（与 _makeAIMove 同源），玩家行棋方用设置项
+    final moverRepeatLimit =
+        (_enginePlaysForOpponent && _currentTurn == _aiColor)
+        ? _aiRepeatLimit
+        : AppSettings.instance.perpetualCheckLimit;
     final verdict = ChessAI.repetitionVerdict(
       _board,
       _currentTurn,
-      AppSettings.instance.perpetualCheckLimit,
+      moverRepeatLimit,
     );
     if (verdict == RepetitionVerdict.moverLoss) {
       final loser = _currentTurn == ChessColor.red ? '红方' : '黑方';
@@ -1677,6 +1691,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _board,
         _aiColor,
         difficulty: widget.difficulty,
+        repeatLimit: _aiRepeatLimit,
       );
     } finally {
       if (mounted) setState(() => _isAiThinking = false);

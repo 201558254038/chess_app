@@ -494,4 +494,55 @@ void main() {
       );
     });
   });
+
+  group('被捉方躲捉豁免长捉禁走（用户实录 2026-12-16：红炮隔子长捉黑车）', () {
+    // 用户实录：困难档人机、黑方。末段红炮在 (6,5)↔(8,5) 借红兵 (6,4)/红士 (8,4)
+    // 作炮架，循环隔子捉黑车 (6,3)↔(8,3)——黑车吃不到红炮（被自家 (6,4) 兵挡住）,
+    // 属红方单方“长捉”。旧口径不识别长捉，第 4 次同形时把黑车被迫往返的躲捉着
+    // 也判禁，黑“回不去”被卡。修复：被对方单方追捉一方的躲捉着豁免判禁，
+    // 变着压力回到红方（捉方）；互捉（车对脸能吃回）仍双方禁走、掏空作和。
+    const userRecord = <List<int>>[
+      [7,7,7,4], [2,7,2,4], [9,7,7,6], [0,7,2,6], [9,8,9,7], [0,8,1,8],
+      [9,1,7,2], [1,8,1,3], [6,6,5,6], [1,3,6,3], [7,4,7,5], [6,3,6,2],
+      [9,6,7,4], [0,1,2,2], [9,7,6,7], [0,0,1,0], [7,6,5,5], [1,0,1,3],
+      [5,5,3,6], [1,3,8,3], [7,1,7,0], [3,2,4,2], [7,0,3,0], [2,2,4,3],
+      [3,6,2,4], [0,6,2,4], [3,0,3,2], [6,2,6,1], [7,5,6,5], [6,1,3,1],
+      [3,2,1,2], [2,1,2,2], [9,3,8,4], [3,1,1,1], [6,5,8,5], [8,3,6,3],
+      [8,5,6,5], [6,3,8,3], [6,5,8,5], [8,3,6,3], [8,5,6,5],
+    ];
+    ChessBoard replayUserRecord() {
+      final b = ChessBoard();
+      for (final m in userRecord) {
+        b.makeMove(m[0], m[1], m[2], m[3]);
+      }
+      return b;
+    }
+
+    test('末手后轮黑走，黑车躲捉 (6,3)→(8,3) 豁免判禁、不被掏空', () {
+      final board = replayUserRecord();
+      expect(board.history.length, 41);
+      expect(board.isKingInCheck(ChessColor.black), isFalse);
+      // 黑车正被红炮单方隔子捉：躲捉着一律豁免（修复前默认档会被硬禁）
+      for (final lim in const [3, 2, 1]) {
+        expect(
+          ChessAI.isMoveBanned(board, 6, 3, 8, 3, ChessColor.black, lim),
+          isFalse,
+          reason: 'limit=$lim：被捉方躲捉不应被禁',
+        );
+      }
+      final oc = ChessAI.repetitionOutcome(board, ChessColor.black, 3);
+      expect(_hasMoveAt(oc.playable, 6, 3, 8, 3), isTrue);
+      expect(oc.exhausted, isFalse, reason: '被捉方不应被禁走掏空');
+    });
+
+    test('犯方不受豁免：红炮长捉着照常计入禁走（limit=1 即禁）', () {
+      final board = replayUserRecord();
+      board.undoMove(); // 回到 idx40 红走前、轮红、红炮在 (8,5)
+      expect(
+        ChessAI.isMoveBanned(board, 8, 5, 6, 5, ChessColor.red, 1),
+        isTrue,
+        reason: '红炮非被捉方，其重复长捉着不因躲捉豁免放行',
+      );
+    });
+  });
 }

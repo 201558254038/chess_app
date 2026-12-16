@@ -92,11 +92,14 @@ List<String>? _runAiSearch(AiSearchRequest req) {
 
 /// 异步计算 AI 走法（对外主入口）
 /// 在后台 Isolate 中执行迭代加深搜索；失败/超时时降级为主线程浅层搜索，
-/// 确保 AI 永远不会"不走棋"
+/// 确保 AI 永远不会"不走棋"；
+/// [repeatLimit] 重复禁走阈值覆盖：传入时以该值约束 AI 变着（人机局传 1 逼
+/// AI 不复现任何已走形，杜绝靠长将长捉刷重复）；为 null 时沿用设置项
 Future<Move?> thinkAiMove(
   ChessBoard board,
   ChessColor aiColor, {
   AIDifficulty difficulty = AIDifficulty.medium,
+  int? repeatLimit,
 }) async {
   // 开局库：命中直接返回，免起 Isolate 秒出（像人 + 省时间预算给中局）。
   // 简单档故意不开库（给玩家留胜率），暗棋局面不可透出所以跳过；
@@ -122,6 +125,8 @@ Future<Move?> thinkAiMove(
     }
   }
   var (maxDepth, timeLimitMs) = aiParamsForDifficulty(difficulty);
+  // AI 侧重复禁走阈值：调用方覆盖（人机局传 1）优先，否则沿用设置项
+  final effRepeatLimit = repeatLimit ?? AppSettings.instance.perpetualCheckLimit;
   // 设置项“AI 思考时间”倍率（0.5/1/2 三档）：每手现构造请求，改动下一手即生效；
   // 下限 100ms/上限 20s 护栏，防调错导致失控长考或搜不了一手
   timeLimitMs =
@@ -139,7 +144,7 @@ Future<Move?> thinkAiMove(
     timeLimitMs: timeLimitMs,
     seed: Random().nextInt(0x7FFFFFFF),
     gamePly: board.plyCount,
-    repeatLimit: AppSettings.instance.perpetualCheckLimit,
+    repeatLimit: effRepeatLimit,
   );
 
   List<String>? raw;
@@ -162,7 +167,7 @@ Future<Move?> thinkAiMove(
       board,
       aiColor,
       difficulty: AIDifficulty.easy,
-      repeatLimit: AppSettings.instance.perpetualCheckLimit,
+      repeatLimit: effRepeatLimit,
     );
   }
 
