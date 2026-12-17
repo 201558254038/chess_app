@@ -18,7 +18,27 @@ glob:
 - 坐标一律是 `Point<int>` 且 **`(x = 行 row, y = 列 col)`**；`Move` 由 `from` / `to` 两点构成。写几何判据时时刻牢记 x 是行。
 - 红方永远先行；`row <= 4` 为黑方半场、`row >= 5` 为红方半场。
 - FEN 约定：行序 **`r0 = 黑底 → r9 = 红底`**，字母 `k a b n r c p`（将士象马车炮卒），**大写红、小写黑**；转换只走 `endgame_codec.dart`。
+- **双向 FEN 均在此**：`fillBoardFromFen` / `boardFromFen`（盘 ← FEN）与 `boardToFen`（盘 → FEN）；
+  `boardToFen` 必须与 `tool/book_lib.dart` 的同名函数**逐字符同源**（同一字母表、同一行序），
+  并由 `endgame_test.dart` 直接 import 两者比对钉住（产谱与摆盘导出不允许漂移）。
 - QP 杀局谱解码为「红在上」口径，摆盘需 180° 旋转（详见 `tool/qp_lib.dart` 的钉死说明）。
+
+## 自摆局面校验（`position_setup.dart`）
+
+- **摆盘合法性的唯一权威源**：落点约束 `setupCellProblem` 与整盘校验 `validateSetup` 共用同一套判据，
+  页面不得另写一套；校验文案（`setupPieceLabel` / `setupSideName`）也在 core 一处生成。
+- 口径为「**严格 + 子力上限**」：只允许摆出实战可达的局面。双方各恰好一枚帅/将且在九宫；
+  士只落九宫 5 个斜点；象只落己方半场 7 个「田」字点（底线 2 + 中路 3 + 河沿 2）；
+  **兵/卒只进不退**（红兵行 0~6、黑卒行 3~9，起点行之后不可达）；
+  上限 ≤2 车 2 马 2 象 2 士 2 炮 5 兵；将帅不照面；**行棋方不得已处于被将军**。
+- 为什么必须严：下游评估函数按子力价值 + PST 打分，放过实战不可能出现的形状会让 AI 给出
+  毫无参考价值的着法（玩家只会觉得引擎抽风），所以宁可开局前拦住。
+- **落点集合逐点列举，不用奇偶推算**：(9,0)/(9,8) 同为偶列却并非象可落点，推算会误判；
+  落点集用 `Set<int>`（行*9+列，`setupCellIndex`）而不用 `Set<Point>`——`Point` 重写了 `==`，不能进 `const` 集合。
+- 照面、被将军、困毙三项**直接调 `ChessBoard` 的权威规则**（`areKingsFacingEachOther` / `isKingInCheck` /
+  `isCheckmated`），不在本文件重写几何；故调用方必须传入**真实在用的 board 实例**（摆盘页就地改 `pieces`）。
+- `error` 与 `warning` 分级：拦开局的是 `error`；「开局即无路可走」「单边除将帅外无子」属 `warning`，
+  不拦（用户可能就想摆个一步成杀的演示盘）。
 
 ## 记谱约定
 

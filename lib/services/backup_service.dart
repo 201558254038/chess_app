@@ -1,7 +1,7 @@
 // 用户数据备份/还原（剪贴板文本往返，全平台可用）：
 // 背景：debug/release 同签名（release 用 debug key），覆盖安装会保留应用数据；
 // 但**卸载重装 / 清除数据 / 换设备**会整体清掉 SharedPreferences——残局通关进度、
-// 历史对局、设置全部丢失。本服务把 prefs 全部键打包为带类型标记的 JSON 文本，
+// 历史对局、自摆收藏局面、设置全部丢失。本服务把 prefs 全部键打包为带类型标记的 JSON 文本，
 // 导出到剪贴板（用户存进备忘录/聊天窗口即跨设备备份），导入时按类型回写并
 // 刷新各内存服务，无需重启即恢复生效。
 // 安全边界：导入前整体校验结构（app 标记 + 逐条目类型），非法文本零写盘。
@@ -9,6 +9,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'custom_position_service.dart';
 import 'endgame_service.dart';
 import 'game_record_service.dart';
 import 'settings_service.dart';
@@ -74,10 +75,11 @@ class BackupService {
             );
         }
       }
-      // 回写完成 → 内存态与新盘面对齐（设置/残局进度即时生效，历史列表自动刷新）
+      // 回写完成 → 内存态与新盘面对齐（设置/残局进度即时生效，历史/收藏列表自动刷新）
       await AppSettings.load();
       await EndgameService.reloadProgress();
       await GameRecordService.reloadFromDisk();
+      await CustomPositionService.reloadFromDisk();
       return entries.length;
     } catch (_) {
       return -1;

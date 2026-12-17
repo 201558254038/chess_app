@@ -26,6 +26,35 @@ Point<int> parseSquare(String name) {
   return Point<int>(9 - rank, col);
 }
 
+/// 棋盘 → FEN（[fillBoardFromFen] 的逆）：行序 r0=黑底→r9=红底、数字空位连写、
+/// '/' 分隔、末段 'w'（红走）/'b'（黑走）。
+/// 与 tool/book_lib.boardToFen 逐字符同源（同一 [fenTypeLetter] 字母表、同一行序），
+/// 供自摆局面导出/收藏与离线生成器共用，避免两套 FEN 输出漂移。
+/// 仅普通模式盘有意义（暗棋暗子不透出，摆盘页本就只用于普通模式）
+String boardToFen(ChessBoard board, {required bool redTurn}) {
+  final rows = <String>[];
+  for (int r = 0; r < 10; r++) {
+    final sb = StringBuffer();
+    int empty = 0;
+    for (int c = 0; c < 9; c++) {
+      final p = board.pieces[r][c];
+      if (p == null) {
+        empty++;
+        continue;
+      }
+      if (empty > 0) {
+        sb.write(empty);
+        empty = 0;
+      }
+      final letter = fenTypeLetter[p.type.index];
+      sb.write(p.color == ChessColor.red ? letter.toUpperCase() : letter);
+    }
+    if (empty > 0) sb.write(empty);
+    rows.add(sb.toString());
+  }
+  return '${rows.join('/')} ${redTurn ? 'w' : 'b'}';
+}
+
 /// 4 字符 ICCS 着法（如 "c8e7"，起格+终格，无分隔符）→ Move。
 /// 大小写不限。非法格式抛 FormatException
 Move iccsToMove(String iccs) {

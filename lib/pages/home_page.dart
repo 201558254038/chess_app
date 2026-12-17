@@ -8,6 +8,7 @@ import '../core/chess_model.dart';
 import 'endgame_page.dart';
 import 'game_page.dart';
 import 'history_page.dart';
+import 'position_setup_page.dart';
 import 'settings_page.dart';
 
 /// 游戏模式选择首页
@@ -331,6 +332,31 @@ class GameModePage extends StatelessWidget {
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (context) => const EndgamePage(),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 24),
+
+            // 自摆残局入口（自由摆子后交 AI 陪练或双方手走拆棋）
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 36,
+                  vertical: 16,
+                ),
+                backgroundColor: Colors.deepOrange.shade700,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.grid_view, size: 28),
+              label: const Text('自摆残局', style: TextStyle(fontSize: 20)),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const PositionSetupPage(),
                   ),
                 );
               },

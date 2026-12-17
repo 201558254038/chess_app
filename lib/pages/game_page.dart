@@ -44,6 +44,10 @@ typedef _EgStep = ({
 /// 才结算——可翻盘通关，也可能被反杀判负
 /// 对局中可随时开启「研究模式」：棋谱与 AI 全部摘除、红黑改由玩家双手自走，
 /// 终局仅提示不记通关（详见 _toggleResearch）
+/// 传入 [startFen]（自摆局面）时以该 FEN 为起点开局，走常规对战编排：
+/// [isPvP] 决定双方手走还是 [humanColor] 对侧交给 AI；
+/// **不写历史对局、不启棋钟、不出存档与沙盘**（纯演练定位：起点非标准开局，
+/// 入历史会干扰正常对局列表；沙盘对已是自由手走的自摆局属冗余能力）
 class ChessGamePage extends StatefulWidget {
   final bool isPvP; // 是否为人人对战模式（false 为人机对战）
   final AIDifficulty difficulty; // 人机对战的 AI 难度
@@ -52,6 +56,7 @@ class ChessGamePage extends StatefulWidget {
   final GameRecord? resumeRecord; // 存档续局记录（null = 新开一局）
   final EndgamePuzzle? endgame; // 残局题（非 null = 残局挑战模式，忽略其余对战参数）
   final String endgameCollectionId; // 残局题所属分类 id（通关进度落库与“下一题”的命名空间）
+  final String? startFen; // 自摆局面起点 FEN（非 null = 演练模式，行方取 FEN 末段）
 
   const ChessGamePage({
     super.key,
@@ -62,6 +67,7 @@ class ChessGamePage extends StatefulWidget {
     this.resumeRecord,
     this.endgame,
     this.endgameCollectionId = '',
+    this.startFen,
   });
 
   @override
@@ -113,8 +119,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
   int _sandboxBasePly = 0; // 进入沙盘时的实战半步数（退出回退到此）
   ChessColor _sandboxRealTurn = ChessColor.red; // 进入沙盘时的实战行棋方（棋钟扣时对象）
 
-  /// 沙盘是否可用：残局已有研究模式、暗棋沙盘会泄露暗子，均不提供
-  bool get _sandboxAllowed => !_isEndgame && !_board.isDarkMode;
+  /// 沙盘是否可用：残局已有研究模式、暗棋沙盘会泄露暗子、
+  /// 自摆演练局本就可双方手走且无实战态需回退，均不提供
+  bool get _sandboxAllowed =>
+      !_isEndgame && !_isCustom && !_board.isDarkMode;
 
   /// 玩家执子颜色与 AI 执子颜色：AI 恒为玩家对侧，红方始终先行
   /// 残局模式下玩家恒为题面先行方（_egPlayerColor），AI 接管时执其对侧
@@ -133,6 +141,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
   // —— 残局挑战模式状态（仅 widget.endgame != null 时生效）——
   /// 是否处于残局模式
   bool get _isEndgame => widget.endgame != null;
+
+  /// 是否处于自摆演练模式（起点由玩家摆好，不记不计时）
+  bool get _isCustom => widget.startFen != null;
 
   /// 正解变着树游历态：_egOptions 为当前决策点的可选正解节点集（空 = 已走完）；
   /// _egSteps 把已走台阶整体入栈（含当时选项集，悔棋时原位还原以支持分支回退）
@@ -182,6 +193,18 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _initialPieceData = _board.encodePieceSnapshot();
       _egOptions = p.solution;
       _currentTurn = p.redTurn ? ChessColor.red : ChessColor.black;
+      return;
+    }
+    // 自摆局面：按玩家摆好的 FEN 起盘，行方取 FEN 末段。plyOffset 取默认
+    // 40 手（boardFromFen 入参），天然避开开局抖动/出子激励等手数门控逻辑；
+    // 不启棋钟（_initClock 内部门控），故此处不进 _initClock
+    if (_isCustom) {
+      _board = boardFromFen(widget.startFen!);
+      _initialPieceData = _board.encodePieceSnapshot();
+      _currentTurn = redTurnOfFen(widget.startFen!)
+          ? ChessColor.red
+          : ChessColor.black;
+      _maybeTriggerAiOpening();
       return;
     }
     final resume = widget.resumeRecord;
@@ -276,10 +299,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
   /// 恢复的双方剩余秒数（null = 新开一局取满时长）。
   /// 开关只在开局瞬间读取一次：局中改设置不影响本局，仅下一局生效
   void _initClock({int? redSec, int? blackSec}) {
-    _matchOn =
-        widget.isPvP && !_isEndgame && AppSettings.instance.matchClockEnabled;
-    _stepOn =
-        widget.isPvP && !_isEndgame && AppSettings.instance.stepClockEnabled;
+    // 棋钟只服务真实人人对战：残局、自摆演练局、人机局全程不计
+    final clockEligible = widget.isPvP && !_isEndgame && !_isCustom;
+    _matchOn = clockEligible && AppSettings.instance.matchClockEnabled;
+    _stepOn = clockEligible && AppSettings.instance.stepClockEnabled;
     if (!_clockOn) {
       _stopClock();
       return;
@@ -1474,9 +1497,37 @@ class _ChessGamePageState extends State<ChessGamePage> {
       _resetEndgame();
       return;
     }
+    if (_isCustom) {
+      _resetCustom();
+      return;
+    }
+    _aiGeneration++; // 作废 AI 正在思考中的搜索结果
+    setState(() => _board.reset());
+    _afterReset();
+  }
+
+  /// 自摆局重开：必须就地重摆回起点 FEN——`_board.reset()` 会回到**标准开局**，
+  /// 对自摆局是错盘。fillBoardFromFen 内部会清吃子区/历史并重建
+  /// 重复局与长将键基线（残留上一局计数会导致开局不久即误判和/负）
+  void _resetCustom() {
     _aiGeneration++; // 作废 AI 正在思考中的搜索结果
     setState(() {
-      _board.reset();
+      fillBoardFromFen(_board, widget.startFen!);
+      _initialPieceData = _board.encodePieceSnapshot();
+      _selectedPoint = null;
+      _hintMove = null;
+      _currentTurn = redTurnOfFen(widget.startFen!)
+          ? ChessColor.red
+          : ChessColor.black;
+      _isGameOver = false;
+      _sandbox = false;
+    });
+    _maybeTriggerAiOpening(); // 玩家执黑时，重开后仍由 AI（红）先行
+  }
+
+  /// 常规局重置后的公共收尾（刷新回放起点、复位行方与棋钟）
+  void _afterReset() {
+    setState(() {
       _initialPieceData = _board.encodePieceSnapshot(); // 重开局刷新回放起点
       _selectedPoint = null;
       _hintMove = null; // 重开作废旧支招
@@ -1506,30 +1557,10 @@ class _ChessGamePageState extends State<ChessGamePage> {
   }
 
   /// 将触摸坐标解析为棋盘行列，返回 (row, col) 或 null
-  /// 通过计算触摸点到最近棋盘点的距离，判断是否落在有效棋子范围内
-  Point<int>? _parseBoardPosition(Offset localPosition, Size size) {
-    final metrics = BoardMetrics.fromSize(size);
-
-    // 计算触摸点最近的棋盘点行列（显示坐标系）
-    final dispCol = ((localPosition.dx - metrics.paddingX) / metrics.cw)
-        .round();
-    final dispRow = ((localPosition.dy - metrics.paddingY) / metrics.ch)
-        .round();
-
-    // 计算触摸点到最近棋盘点的距离；超过最大可触摸半径（约半格宽）视为未点中
-    final distance =
-        (localPosition - metrics.intersectionCenter(dispRow, dispCol)).distance;
-    if (dispCol < 0 ||
-        dispCol > 8 ||
-        dispRow < 0 ||
-        dispRow > 9 ||
-        distance > metrics.cw * 0.48) {
-      return null;
-    }
-    // 翻转视角：把显示坐标反演回棋盘真实坐标
-    // （toDisplay 是对合变换，显示→真实与真实→显示同一函数）
-    return BoardMetrics.toDisplay(Point<int>(dispRow, dispCol), _flipped);
-  }
+  /// 命中与像素换算全部下沉到 BoardMetrics.hitTest（渲染/命中唯一权威源，
+  /// 与摆盘页共用），本页只负责喂入本局视角的 flip
+  Point<int>? _parseBoardPosition(Offset localPosition, Size size) =>
+      BoardMetrics.hitTest(localPosition, size, flip: _flipped);
 
   /// (row, col) 处棋子的归属颜色：
   /// 暗棋按翻明状态/半场归属（未翻明子由行号定色），普通模式即棋子自身颜色
@@ -1692,6 +1723,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
         _aiColor,
         difficulty: widget.difficulty,
         repeatLimit: _aiRepeatLimit,
+        skipBook: _isCustom, // 自摆局面不适用标准开局谱
       );
     } finally {
       if (mounted) setState(() => _isAiThinking = false);
@@ -1750,7 +1782,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
           [r.move.from.x, r.move.from.y, r.move.to.x, r.move.to.y],
       ],
     );
-    GameRecordService.append(record);
+    // 自摆演练局不入历史：仍构造 record 并缓存到 _lastRecord，
+    // 终局弹窗的「复盘分析」链路与在棋盘上复盘照常可用，只是不落库
+    if (!_isCustom) GameRecordService.append(record);
     return record;
   }
 
@@ -1787,7 +1821,12 @@ class _ChessGamePageState extends State<ChessGamePage> {
 
     Move? mv;
     try {
-      mv = await thinkAiMove(_board, hintColor, difficulty: hintDifficulty);
+      mv = await thinkAiMove(
+        _board,
+        hintColor,
+        difficulty: hintDifficulty,
+        skipBook: _isCustom,
+      );
     } finally {
       if (mounted) setState(() => _isHintThinking = false);
     }
@@ -1919,6 +1958,8 @@ class _ChessGamePageState extends State<ChessGamePage> {
     // 根据模式与难度生成顶部标题文案（残局开启研究时标注「研究」）
     final String modeTitle = _isEndgame
         ? '${_egResearch ? '研究' : '残局'}·${widget.endgame!.title}'
+        : _isCustom
+        ? '自摆演练'
         : _sandbox
         ? '沙盘推演'
         : _board.isDarkMode
@@ -2216,8 +2257,9 @@ class _ChessGamePageState extends State<ChessGamePage> {
                             ),
                           // 存档按钮：进行中的局面写入存档位（历史对局页可继续）；
                           // 空局/终局/AI 思考中不可存（首手前存档无意义，思考中状态不稳定）；
-                          // 残局不入对局存档（进度由 EndgameService 单独记录），不出按钮
-                          if (!_isEndgame)
+                          // 残局与自摆演练局不入对局存档（残局进度由 EndgameService
+                          // 单独记录，自摆局定位为纯演练不入库），不出按钮
+                          if (!_isEndgame && !_isCustom)
                             IconButton(
                             icon: const Icon(Icons.save),
                             tooltip: '保存本局（存档）',

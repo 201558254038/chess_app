@@ -2,6 +2,7 @@
 trigger: glob
 glob:
   - "lib/services/game_record_service.dart"
+  - "lib/services/custom_position_service.dart"
   - "lib/services/backup_service.dart"
   - "lib/services/settings_service.dart"
   - "lib/core/endgame_puzzle.dart"
@@ -16,6 +17,15 @@ glob:
 - 统一走 `shared_preferences`；历史对局为**单键整表 JSON**（零新增依赖，Android / Windows / Web 通用）。
 - 历史上限 **60 局，FIFO 淘汰最旧**；支持删除单局（左滑）与清空全部。
 - **存档位为覆盖式单槽**：续局**不删存档**（防中途退出丢进度），终局自动转正清理；存档带难度/执子/模式信息原样还原。
+
+## 自摆收藏局面（`custom_position_service.dart`）
+
+- prefs 键 `custom_positions`，同样单键整表 JSON；条目 `{id, name, fen}`（`createdAt` **不入 JSON**，由 id 微秒戳还原）。
+- 上限 **50 条 FIFO**；**同 FEN 去重**（`add` 返回 false）防反复点收藏堆重复题面——测试里新增同形条目会被静默吃掉，写用例需换 FEN。
+- **逐条容错**：单条结构损坏（缺 `fen` / 空串 / 非 Map）只丢该条，整表损坏才退化为空；禁止一颗坏数据毁掉用户全部收藏。
+- 新增 prefs 键的**备份约定**：`BackupService.exportAll` 遍历全键，导出侧自动覆盖；
+  但导入侧**必须**在 `importAll` 末尾补一行 `reloadFromDisk()`，否则内存态与盘面对不上（需重启才生效）。
+- 自摆演练局**不入历史对局**（纯演练定位）；`GameRecord` 仍在内存构造供复盘分析，只是不 `append`。
 
 ## 数据格式（向后兼容是第一原则）
 

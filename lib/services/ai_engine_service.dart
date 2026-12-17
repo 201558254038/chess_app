@@ -94,19 +94,23 @@ List<String>? _runAiSearch(AiSearchRequest req) {
 /// 在后台 Isolate 中执行迭代加深搜索；失败/超时时降级为主线程浅层搜索，
 /// 确保 AI 永远不会"不走棋"；
 /// [repeatLimit] 重复禁走阈值覆盖：传入时以该值约束 AI 变着（人机局传 1 逼
-/// AI 不复现任何已走形，杜绝靠长将长捉刷重复）；为 null 时沿用设置项
+/// AI 不复现任何已走形，杜绝靠长将长捉刷重复）；为 null 时沿用设置项；
+/// [skipBook] 为 true 时**强制跳过开局库**：自摆局面（演练/拆棋）虽靠手数偏移
+/// 天然难以命中标准开局库，但语义上棋谱着法对任意局面无参考价值，显式关掉
 Future<Move?> thinkAiMove(
   ChessBoard board,
   ChessColor aiColor, {
   AIDifficulty difficulty = AIDifficulty.medium,
   int? repeatLimit,
+  bool skipBook = false,
 }) async {
   // 开局库：命中直接返回，免起 Isolate 秒出（像人 + 省时间预算给中局）。
   // 简单档故意不开库（给玩家留胜率），暗棋局面不可透出所以跳过；
   // 设置项“开局库”总闸关闭时同样直接走搜索；
   // 中等档只吃前 4 个整步（8 半步）的库，困难档全库开放——
   // 实际开局回合上限由库自身遍历深度控制，超深度自然 miss 转搜索
-  if (AppSettings.instance.bookEnabled &&
+  if (!skipBook &&
+      AppSettings.instance.bookEnabled &&
       difficulty != AIDifficulty.easy &&
       !board.isDarkMode) {
     final book = OpeningBookService.book;

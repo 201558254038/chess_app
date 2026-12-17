@@ -30,7 +30,8 @@ import 'package:chess_app/core/chess_model.dart';
 import 'package:chess_app/core/endgame_codec.dart';
 import 'package:chess_app/core/endgame_puzzle.dart';
 
-import 'book_lib.dart' show boardToFen;
+// boardToFen 由 core/endgame_codec 提供（与 book_lib 逐字符同源，见 endgame_test 比对），
+// 不再 show book_lib 的同名函数，否则两处定义撞名触发 ambiguous_import
 import 'qp_lib.dart';
 
 /// 单题铺树节点预算（同 xqf 纪律：主变恒完整，只裁备选分支）

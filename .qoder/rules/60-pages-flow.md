@@ -45,6 +45,26 @@ glob:
 - 支招只高亮（起点套环 + 终点圆点）**不代走**，强度不低于中等档，开局库/思考倍率设置同样生效，走 `ai_engine_service` 入口。
 - 评估条：红左黑右、等分 = 均势，显示引擎厘兵制评分（1 兵 ≈ 100 分，纯静态读盘每步刷新）；默认收起且选择记入设置；**暗棋隐藏评估条**防暗子信息泄露。
 
+## 自摆残局（摆盘演练）
+
+- **入口与起点**：首页「自摆残局」→ `position_setup_page.dart`；盘面**从空盘起步**（`clearBoardForSetup`，
+  内部走 `fillBoardFromFen` 的空 FEN 以顺带复位吃子区/历史/键基线），工具栏另给「清空」「载入标准开局」。
+- **摆盘交互口径**（改动须保持可预期，别让用户猜）：棋子工具点空格 = 放置；点**同色同种** = 取走（放错的最快回退）；
+  点其它子 = 直接替换；「橡皮」态点有子即擦。**非法落点当场拒绝**（SnackBar 给中文原因）且不入撤销栈、不改盘面。
+- **规则判定一律回落 core**：落点约束 `setupCellProblem`、整盘合法性 `validateSetup`（均在 `lib/core/position_setup.dart`），
+  页面只负责把 `SetupIssue` 渲染成「问题格红圈 + 底部文案」并按 `setupReadyToPlay` 决定「开始对局」是否置灰。
+  **error 拦开局、warning 只提示**（开局即无路可走、单边除将帅外无子）。
+- **开局方式只有两种**，且**复用同一个对局页入口**：`ChessGamePage(startFen:)` + `isPvP`（双方自走）
+  或 `isPvP: false` + `difficulty` + `humanColor`（人机）。**不要**为自摆局另起第三套状态机或塞进残局的
+  `_egOffBook`/`_egResearch` 分支——那两条已承载「正解树游历 / 通关进度」语义，混用会把回归面摊到残局上。
+- **演练定位的三条门控**（改动任一条都要同步 README 与测试）：不写历史对局（`_saveGameRecord` 内 `if (!_isCustom)` 才 append，
+  record 仍在内存构造以便复盘分析可用）、不启棋钟（`_initClock` 的 `clockEligible` 已排除）、不出存档与沙盘按钮
+  （`_sandboxAllowed` 已排除；自摆局本身就能选双方自走，沙盘冗余）。
+- **重开必须走 `_resetCustom()` 的 `fillBoardFromFen` 就地重摆**：`_board.reset()` 会回到**标准开局**，对自摆局是错盘
+  （这是最容易踩的一条，`_resetGame` 已按 `_isEndgame` / `_isCustom` / 常规三分支路由）。
+- **AI 必须 `skipBook: true`**：标准开局库对任意摆定局面没有参考价值；虽然 `plyBase = 40` 已让中等档天然 miss，
+  但困难档 `maxPlies = 999` 仍会查表，语义上要显式关掉（支招同一口径）。
+
 ## 历史 / 回放 / 残局页
 
 - 历史列表两类态：**进行中的存档置顶**（点「继续」续战）、终局列表（点进回放、点「复盘分析」启动 `AnalysisDialog`）；左滑删除单局 + 清空全部。

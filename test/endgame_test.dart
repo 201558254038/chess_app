@@ -11,9 +11,10 @@ import 'package:chess_app/core/chess_board.dart';
 import 'package:chess_app/core/chess_model.dart';
 import 'package:chess_app/core/endgame_codec.dart';
 import 'package:chess_app/core/endgame_puzzle.dart';
+import 'package:chess_app/core/position_setup.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../tool/book_lib.dart' show boardToFen;
+import '../tool/book_lib.dart' as book;
 
 void main() {
   group('残局编解码', () {
@@ -63,6 +64,12 @@ void main() {
       const standard =
           'rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w';
       expect(boardToFen(ChessBoard(), redTurn: true), standard); // 编码器基准
+      // 运行期解码器与离线造谱编码器同源护栏：core 新补的 boardToFen
+      // 必须与 tool/book_lib 逐字符一致，否则产谱与摆盘导出会漂移
+      expect(
+        boardToFen(ChessBoard(), redTurn: true),
+        book.boardToFen(ChessBoard(), redTurn: true),
+      );
       final b = boardFromFen(standard);
       final ref = ChessBoard();
       for (int r = 0; r < 10; r++) {
@@ -78,6 +85,15 @@ void main() {
         }
       }
       expect(boardToFen(b, redTurn: true), standard); // 逐字符回环
+    });
+
+    test('boardToFen 黑先末段写 b，与 book_lib 同源', () {
+      final b = boardFromFen('4k4/9/9/9/9/9/9/9/9/4K4 b');
+      expect(boardToFen(b, redTurn: false), '4k4/9/9/9/9/9/9/9/9/4K4 b');
+      expect(book.boardToFen(b, redTurn: false), boardToFen(b, redTurn: false));
+      // 空格盘（摆盘起点）各行折叠为单个 9
+      final empty = boardFromFen(emptySetupFen(redTurn: true));
+      expect(boardToFen(empty, redTurn: true), '9/9/9/9/9/9/9/9/9/9 w');
     });
 
     test('FEN 非法（行数/列数/字符）抛 FormatException', () {
