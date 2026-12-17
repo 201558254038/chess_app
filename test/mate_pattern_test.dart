@@ -79,18 +79,16 @@ void main() {
       );
     });
 
-    // 闷宫马：黑将(0,4)被己方卒(0,3)(0,5)、士(1,4)三面自堵，红马(1,2)挂角成杀；
-    // 将门自塞 → 闷杀（马后炮/重炮无炮不触发，红帅列 3 不触发白脸将）
-    test('闷杀（闷宫马）', () {
+    // 挂角马照将 + 将门自塞：不再误标闷宫，回落通用绝杀
+    test('闷宫马回落 generic', () {
       final board = boardFromFen('3pkp3/2N1a4/9/9/9/9/9/9/9/3K5');
       expect(board.isKingInCheck(ChessColor.black), isTrue);
-      // 识别器只依赖"被将 + 将门三面自塞"；真实对局中 isCheckmated 由调用点保证
       expect(
         MatePatternRecognizer.recognize(
           board, ChessColor.red, ChessColor.black,
           lastMove: Move(from: Point(3, 3), to: Point(1, 2)), // 马跳挂角
         ),
-        MatePattern.menSha,
+        MatePattern.generic,
       );
     });
   });
@@ -109,9 +107,8 @@ void main() {
       );
     });
 
-    // 白脸将不走绝杀支路：同列有遮挡时帅未将军，此盘实为沉底炮借
-    // 黑方自己的士(0,5)当炮架成杀、黑将被塞心士(1,4)闷死 → 应判闷杀
-    test('闷杀（闷宫炮，复现用户棋谱终局）', () {
+    // 沉底炮借败方贴身士作架照将 → 严格闷宫判定
+    test('闷宫炮（炮架为贴身士）', () {
       final board = boardFromFen(
         'rnb1kaCn1/4a4/1c5cr/p1p1p1p1p/9/9/P1P1P1P1P/1C7/9/RNBAKABNR',
       );
@@ -178,6 +175,26 @@ void main() {
         MatePatternRecognizer.recognize(
           b, ChessColor.red, ChessColor.black,
           lastMove: Move(from: Point(4, 7), to: Point(2, 4)),
+        ),
+        MatePattern.tieMenShuan,
+      );
+    });
+
+    // 铁门栓（复现用户实战）：炮(8,4)镇中 + 帅(9,4)同列 + 士(1,4)象(2,4)被钉
+    // + 车(0,8)侧翼照将。炮与将之间有2个败方子（被栓钉住），仍应判铁门栓。
+    test('铁门栓（炮镇中+败方士象被钉+车侧翼）', () {
+      final b = _blank();
+      _put(b, 0, 4, ChessType.king, ChessColor.black);
+      _put(b, 1, 4, ChessType.advisor, ChessColor.black);
+      _put(b, 2, 4, ChessType.elephant, ChessColor.black);
+      _put(b, 8, 4, ChessType.cannon, ChessColor.red);
+      _put(b, 9, 4, ChessType.king, ChessColor.red);
+      _put(b, 0, 8, ChessType.rook, ChessColor.red);
+      expect(b.isKingInCheck(ChessColor.black), isTrue);
+      expect(
+        MatePatternRecognizer.recognize(
+          b, ChessColor.red, ChessColor.black,
+          lastMove: Move(from: Point(9, 8), to: Point(0, 8)),
         ),
         MatePattern.tieMenShuan,
       );

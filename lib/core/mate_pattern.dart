@@ -1,6 +1,6 @@
 // 终局杀型识别器：走到绝杀/困毙那一刻，据盘面几何判定属于哪种经典杀法，
-// 供 game_page 把笼统的"绝杀"文案换成具名杀法（对面笑/双车错/重炮/马后炮/
-// 闷宫/八角马/卧槽马/列马车/铁门栓/天地炮/困毙）。
+// 供 game_page 把笼统"绝杀"文案换成具名杀法（对面笑/双车错/重炮/马后炮/
+// 八角马/卧槽马/列马车/铁门栓/天地炮/困毙）。
 //
 // 设计约束：
 // - 纯只读几何分析，不改棋盘状态；仅在 [ChessColor] 已知胜/负方、且败方
@@ -92,9 +92,9 @@ class MatePatternRecognizer {
       return MatePattern.tianDiPao;
     }
 
-    // 4. 炮照将（且照将炮即致杀之子）：按炮架细分 马后炮 / 重炮；
+    // 4. 炮照将（且照将炮即致杀之子）：按炮架细分 闷宫 / 马后炮 / 重炮；
     //    优先以 lastMove 落点为致杀炮直接判定，避免多炮场景下扫描顺序漏掉。
-    //    炮架为塞心士象（贴身士/象）时不作马后炮，让位闷宫。
+    //    炮架为贴身士象时判闷宫，马作架判马后炮，炮作架判重炮。
     _CannonCheck? cannonCheck;
     if (lastMove != null &&
         _moverIsType(board, lastMove, winner, ChessType.cannon)) {
@@ -117,7 +117,11 @@ class MatePatternRecognizer {
       final smotherMount =
           adjacent &&
           (screenType == ChessType.advisor || screenType == ChessType.elephant);
-      if (screenType == ChessType.knight && !smotherMount) {
+      // 闷宫严格判据：炮借败方自己的贴身士/象作架照将，老将被己子闷死
+      if (smotherMount && screenType != ChessType.cannon) {
+        return MatePattern.menSha;
+      }
+      if (screenType == ChessType.knight) {
         return MatePattern.maHouPao;
       }
       if (screenType == ChessType.cannon) return MatePattern.chongPao;
@@ -170,14 +174,7 @@ class MatePatternRecognizer {
       return MatePattern.shuangCheCuo;
     }
 
-    // 7. 闷宫：败方将被己方棋子塞住将门、自身又无路可动，且无马定身
-    //    （有马定身已判八角马/卧槽马；更具体的 2~6 已先行短路）。
-    if (_isSmothered(board, loserKing, loser) &&
-        _knightLockKingDist(board, loserKing, loser, winner) == null) {
-      return MatePattern.menSha;
-    }
-
-    // 8. 回落通用绝杀。
+    // 7. 回落通用绝杀。
     return MatePattern.generic;
   }
 
@@ -213,12 +210,13 @@ class MatePatternRecognizer {
     return _countBetween(board, cannonR, cannonC, king.x, king.y) == 1;
   }
 
-  /// 铁门栓（收紧版）：
+  /// 铁门栓：
   /// 1. 胜方帅与败方将同列；
   /// 2. 致杀之子须为车或炮；
   /// 3. 胜方一炮位于两将之间（真正起"栓"的作用）；
   /// 4. 胜方有一车已过河，在将所在横线或紧邻肋列封将门；
-  /// 5. 纯几何火力线验证：炮与将之间隔子≤1（排除被多子堵死的无效炮）。
+  /// 5. 炮有效性：炮与将之间若有子须全为败方子（被炮钉住不能离开中路），
+  ///    若含胜方子则炮被自家堵死、不构成有效栓。
   static bool _isIronBolt(
     ChessBoard board,
     Point<int> king,
@@ -267,10 +265,18 @@ class MatePatternRecognizer {
     }
     if (!rookOk) return false;
 
-    // 4. 中炮火力线有效验证：炮在将与帅之间且炮对将有可达火力线
-    //    （炮与将之间隔子数 ≤1：0=直瞰、₁=恰好一个炮架，≥2=被堵死不算有效栓）。
-    final piecesBetween = _countBetween(board, cannonRow, king.y, king.x, king.y);
-    return piecesBetween <= 1;
+    // 4. 炮有效性验证：炮与将之间若有子，须全为败方子（被炮帅"铁栓"钉住
+    //    不能离开中路，这正是铁门栓的栓机制）。若中间有胜方子（除致杀之子外）
+    //    则炮被自家堵死、无效。
+    final lo = min(cannonRow, king.x) + 1;
+    final hi = max(cannonRow, king.x);
+    final killerR = lastMove.to.x, killerC = lastMove.to.y;
+    for (int r = lo; r < hi; r++) {
+      if (r == killerR && king.y == killerC) continue; // 跳过致杀之子（如车在同一列照将）
+      final p = board.pieces[r][king.y];
+      if (p != null && p.color == winner) return false;
+    }
+    return true;
   }
 
   /// 天地炮（收紧版）：胜方存在一炮与将同列（纵线镇中），另有（不同格）一炮与将同行
@@ -529,29 +535,6 @@ class MatePatternRecognizer {
       }
     }
     return null;
-  }
-
-  /// 闷宫/闷杀判据：败方将至少有一个九宫正交邻格被己方棋子塞住
-  /// （自堵将门），且将自身无任何安全走法（空格逃路要么被控、要么出宫）。
-  static bool _isSmothered(
-    ChessBoard board,
-    Point<int> king,
-    ChessColor loser,
-  ) {
-    // 1. 需存在被己方子塞住的将门邻格（否则非"闷"）。
-    bool ownBlockedNeighbor = false;
-    for (final d in _dirs) {
-      final nr = king.x + d[0], nc = king.y + d[1];
-      if (!_inPalace(nr, nc, loser)) continue;
-      final p = board.pieces[nr][nc];
-      if (p != null && p.color == loser) {
-        ownBlockedNeighbor = true;
-        break;
-      }
-    }
-    if (!ownBlockedNeighbor) return false;
-    // 2. 将自身无路可动（空格逃路均被将控/越界）。
-    return board.getSafeLegalMoves(king.x, king.y).isEmpty;
   }
 
   static const List<List<int>> _dirs = [
