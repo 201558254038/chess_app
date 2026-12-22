@@ -57,7 +57,7 @@ class GameRecord {
   String get modeLabel {
     final base = isPvP ? '人人对战' : '人机对战';
     return mode == GameMode.dark
-        ? (isPvP ? '暗象棋' : '暗棋人机（$difficultyText）')
+        ? (isPvP ? '暗棋对战' : '暗棋人机（$difficultyText）')
         : '$base（${isPvP ? '' : difficultyText}）'.replaceAll('（）', '');
   }
 

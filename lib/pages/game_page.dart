@@ -1963,7 +1963,7 @@ class _ChessGamePageState extends State<ChessGamePage> {
         : _sandbox
         ? '沙盘推演'
         : _board.isDarkMode
-        ? '暗象棋'
+        ? '暗棋对战'
         : (widget.isPvP ? '人人对战' : '人机对战 (${_getDifficultyText()})');
     final String turnTitle = _currentTurn == ChessColor.red ? '红方' : '黑方';
     final Color turnColor = _currentTurn == ChessColor.red

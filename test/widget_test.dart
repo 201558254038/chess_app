@@ -17,7 +17,7 @@ void main() {
     // 四个模式入口都应存在
     expect(find.text('人人对战'), findsOneWidget);
     expect(find.text('人机对战'), findsOneWidget);
-    expect(find.text('暗象棋'), findsOneWidget);
+    expect(find.text('暗棋对战'), findsOneWidget);
     expect(find.text('暗棋人机'), findsOneWidget);
     // 残局挑战入口（第五个主按钮）
     expect(find.text('残局挑战'), findsOneWidget);

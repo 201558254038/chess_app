@@ -1,5 +1,5 @@
 // 游戏模式选择首页
-// 承载人人/人机/暗象棋/暗棋人机四种模式入口，及难度与执子（先手/后手）选择弹窗
+// 承载人人/人机/暗棋对战/暗棋人机四种模式入口，及难度与执子（先手/后手）选择弹窗
 
 import 'package:flutter/material.dart';
 
@@ -178,7 +178,7 @@ class GameModePage extends StatelessWidget {
     );
   }
 
-  /// 启动暗象棋人人对战（双方执红黑轮流，暗棋规则）
+  /// 启动暗棋对战（双方执红黑轮流，暗棋规则）
   void _startDarkGame(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -275,7 +275,7 @@ class GameModePage extends StatelessWidget {
             ),
             const SizedBox(height: 24),
 
-            // 暗象棋按钮
+            // 暗棋对战按钮
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
@@ -289,7 +289,7 @@ class GameModePage extends StatelessWidget {
                 ),
               ),
               icon: const Icon(Icons.dark_mode, size: 28),
-              label: const Text('暗象棋', style: TextStyle(fontSize: 20)),
+              label: const Text('暗棋对战', style: TextStyle(fontSize: 20)),
               onPressed: () => _startDarkGame(context),
             ),
             const SizedBox(height: 24),
