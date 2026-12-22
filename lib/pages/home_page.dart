@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/chess_ai.dart'; // AIDifficulty
 import '../core/chess_model.dart';
+import 'banqi_game_page.dart';
 import 'endgame_page.dart';
 import 'game_page.dart';
 import 'history_page.dart';
@@ -310,6 +311,31 @@ class GameModePage extends StatelessWidget {
               icon: const Icon(Icons.dark_mode_outlined, size: 28),
               label: const Text('暗棋人机', style: TextStyle(fontSize: 20)),
               onPressed: () => _showDarkAIDifficultyDialog(context),
+            ),
+            const SizedBox(height: 24),
+
+            // 翻棋对战按钮（半边棋盘、暗子随机、翻面定色、等级吃子）
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 36,
+                  vertical: 16,
+                ),
+                backgroundColor: Colors.purple.shade700,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.casino, size: 28),
+              label: const Text('翻棋对战', style: TextStyle(fontSize: 20)),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const BanqiGamePage(),
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 24),
 

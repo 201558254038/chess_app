@@ -3,8 +3,8 @@
 
 import 'dart:math';
 
-/// 游戏模式：普通模式 / 暗棋模式
-enum GameMode { normal, dark }
+/// 游戏模式：普通模式 / 暗棋模式 / 翻棋模式
+enum GameMode { normal, dark, banqi }
 
 /// 棋子阵营：红方 / 黑方
 enum ChessColor { red, black }
@@ -70,8 +70,10 @@ class ChessPiece {
   }
 
   /// 获取棋子当前生效的归属阵营
-  /// 暗棋模式下，未翻面的暗子按所在半场归属：上半区(行0-4)归黑方，下半区(行5-9)归红方
+  /// 暗棋模式下，未翻面的暗子按所在半场归属：上半区(行0-4)归黑方，下半区(行5-9)归红方；
+  /// 翻棋模式下，未翻面的暗子统一返回黑方（背面同色不泄露身份）
   ChessColor getEffectiveColor(GameMode mode, int row) {
+    if (mode == GameMode.banqi && !revealed) return ChessColor.black;
     if (mode == GameMode.dark && !revealed) {
       return row <= 4 ? ChessColor.black : ChessColor.red;
     }
