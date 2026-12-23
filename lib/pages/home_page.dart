@@ -472,7 +472,7 @@ class GameModePage extends StatelessWidget {
   }
 }
 
-/// 一组模式入口的排布：宽屏横向等分并排，窄屏（约 400px 以下）回退竖排
+/// 一组模式入口的排布：常规宽度横向等分并排，仅极窄屏（<320px）回退竖排
 class _GroupRow extends StatelessWidget {
   final List<_HomeButton> buttons;
   const _GroupRow({required this.buttons});
@@ -481,7 +481,9 @@ class _GroupRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 400) {
+        // 主流手机竖屏逻辑宽度大多 360~411dp，每组仅两个小卡片，横排完全放得下；
+        // 阈值只保留给 <320dp 的极窄屏兜底，避免误命中竖排（否则手机上看仍是竖排）。
+        if (constraints.maxWidth < 320) {
           // 竖排回退：整组包一个 IntrinsicHeight 让各钮均分高度
           return IntrinsicHeight(
             child: Column(
