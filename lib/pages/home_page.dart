@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../core/banqi_ai.dart'; // BanqiAiDifficulty
 import '../core/chess_ai.dart'; // AIDifficulty
 import '../core/chess_model.dart';
 import 'banqi_game_page.dart';
@@ -207,6 +208,102 @@ class GameModePage extends StatelessWidget {
     );
   }
 
+  /// 弹出翻棋模式人机对战的 AI 难度选择对话框
+  void _showBanqiAIDifficultyDialog(BuildContext context) {
+    ChessColor humanColor = ChessColor.red; // 默认执红先手
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('翻棋 AI 难度', textAlign: TextAlign.center),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 执子选择：先手执红 / 后手执黑
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('执红 · 先手'),
+                      selected: humanColor == ChessColor.red,
+                      onSelected: (_) =>
+                          setDialogState(() => humanColor = ChessColor.red),
+                    ),
+                    const SizedBox(width: 12),
+                    ChoiceChip(
+                      label: const Text('执黑 · 后手'),
+                      selected: humanColor == ChessColor.black,
+                      onSelected: (_) =>
+                          setDialogState(() => humanColor = ChessColor.black),
+                    ),
+                  ],
+                ),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.sentiment_satisfied,
+                  color: Colors.green,
+                ),
+                title: const Text('简单难度'),
+                subtitle: const Text('采样 3，搜索深度 2'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _startBanqiAIGame(context, BanqiAiDifficulty.easy, humanColor);
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.sentiment_neutral,
+                  color: Colors.orange,
+                ),
+                title: const Text('中等难度'),
+                subtitle: const Text('采样 8，搜索深度 3'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _startBanqiAIGame(context, BanqiAiDifficulty.medium, humanColor);
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.sentiment_very_dissatisfied,
+                  color: Colors.red,
+                ),
+                title: const Text('困难难度'),
+                subtitle: const Text('采样 16，搜索深度 4'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _startBanqiAIGame(context, BanqiAiDifficulty.hard, humanColor);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 启动翻棋模式人机对战（玩家执子颜色由 humanColor 决定，AI 执另一色）
+  void _startBanqiAIGame(
+    BuildContext context,
+    BanqiAiDifficulty difficulty,
+    ChessColor humanColor,
+  ) {
+    // AI 执人类颜色的对立面
+    final aiColor = humanColor == ChessColor.red
+        ? ChessColor.black
+        : ChessColor.red;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => BanqiGamePage(
+          aiColor: aiColor,
+          difficulty: difficulty,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -336,6 +433,25 @@ class GameModePage extends StatelessWidget {
                   ),
                 );
               },
+            ),
+            const SizedBox(height: 24),
+
+            // 翻棋人机按钮（采样 + Alpha-Beta，多难度）
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 36,
+                  vertical: 16,
+                ),
+                backgroundColor: Colors.purple.shade900,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.casino_outlined, size: 28),
+              label: const Text('翻棋人机', style: TextStyle(fontSize: 20)),
+              onPressed: () => _showBanqiAIDifficultyDialog(context),
             ),
             const SizedBox(height: 24),
 

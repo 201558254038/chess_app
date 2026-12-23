@@ -301,16 +301,15 @@ class BanqiBoard {
   /// 翻面：把 (r, c) 处的暗子翻为明子；本步结束后切换行棋方
   /// 返回 false 表示不合法（已翻面 / 越界 / 游戏已结束）
   ///
-  /// 首次翻面语义：翻面者即为本步走子方 [currentTurn]，翻开后其真实颜色
-  /// 即为该玩家后续使用的阵营。若翻出的颜色与 [currentTurn] 不同，需先
-  /// 把 [currentTurn] 对齐到走子方真实颜色，再走 [_switchTurn] 交棒给对家。
+  /// 首次翻面语义：翻出的颜色决定翻棋者阵营，翻面本身算一步，交棒给对手。
+  /// 后续翻面同理：翻面算一步，交棒给对手。
   bool revealPiece(int r, int c) {
     if (!canReveal(r, c)) return false;
     final piece = grid[r][c]!;
     final wasAssignment = !colorAssigned;
     if (wasAssignment) {
       colorAssigned = true;
-      // 走子方真实颜色 = 翻出的颜色；先对齐再交棒
+      // 翻出的颜色决定翻棋者阵营：先对齐再交棒
       currentTurn = piece.color;
     }
     piece.revealed = true;
@@ -326,7 +325,7 @@ class BanqiBoard {
       ),
     );
     lastMove = history.last;
-    _switchTurn();
+    _switchTurn(); // 翻面算一步，交棒给对手
     return true;
   }
 

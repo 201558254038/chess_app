@@ -1,20 +1,32 @@
-// 翻棋（Banqi）人人对战页面
-// 4×8 格子棋盘、翻面定色、等级吃子、同级互毁
-// 暂不接入 AI / 棋钟 / 沙盘 / 复盘 / 历史记录
+// 翻棋（Banqi）对战页面
+// 支持人人对战与人机对战（多难度）
+// 暂不接入棋钟 / 沙盘 / 复盘 / 历史记录
 
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../core/banqi_ai.dart';
 import '../core/banqi_board.dart';
 import '../core/chess_model.dart';
+import '../services/banqi_ai_service.dart';
 import '../services/sound_service.dart';
 import '../widgets/banqi_board_widget.dart';
 import '../widgets/chess_piece_widget.dart';
 
 /// 翻棋对战入口页
 class BanqiGamePage extends StatefulWidget {
-  const BanqiGamePage({super.key});
+  /// AI 阵营（null = 人人对战）
+  final ChessColor? aiColor;
+
+  /// AI 难度
+  final BanqiAiDifficulty difficulty;
+
+  const BanqiGamePage({
+    super.key,
+    this.aiColor,
+    this.difficulty = BanqiAiDifficulty.medium,
+  });
 
   @override
   State<BanqiGamePage> createState() => _BanqiGamePageState();
@@ -25,12 +37,27 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
   Point<int>? _selected;
   List<Point<int>> _legalMoves = const [];
   bool _isGameOver = false;
+  bool _isAiThinking = false;
+
+  /// 是否为 AI 模式
+  bool get _isAiMode => widget.aiColor != null;
+
+  /// AI 是否该走棋
+  bool get _isAiTurn =>
+      _isAiMode &&
+      !_isGameOver &&
+      _board.colorAssigned &&
+      _board.currentTurn == widget.aiColor;
 
   @override
   void initState() {
     super.initState();
     SoundService.init();
     _board = BanqiBoard();
+    // AI 先手时自动走第一步
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _triggerAiMoveIfNeeded();
+    });
   }
 
   // ─── 交互 ───
@@ -40,7 +67,7 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
   /// 翻面优先：未选中时点击暗子直接翻面（一步回合即交棒）；
   /// 已选中时点击非相邻暗子仅取消选中，避免误触翻面。
   void _onTap(Point<int> cell) {
-    if (_isGameOver) return;
+    if (_isGameOver || _isAiThinking) return; // AI 思考中禁止交互
     final r = cell.x, c = cell.y;
     final piece = _board.grid[r][c];
 
@@ -73,6 +100,7 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
           SoundService.playMove();
         }
         _checkGameOver();
+        _triggerAiMoveIfNeeded(); // 玩家走完后检查是否需要 AI 走棋
         return;
       }
 
@@ -101,6 +129,7 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
       setState(() {});
       SoundService.playMove();
       _checkGameOver();
+      _triggerAiMoveIfNeeded(); // 玩家翻棋后检查是否需要 AI 走棋
       return;
     }
 
@@ -124,9 +153,14 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
   }
 
   void _undo() {
-    if (_board.history.isEmpty) return;
-    final ok = _board.undoMove();
-    if (!ok) return;
+    if (_board.history.isEmpty || _isAiThinking) return;
+    // AI 模式下一次悔棋两步（悔掉 AI + 悔掉玩家）
+    if (_isAiMode && _board.history.length >= 2) {
+      _board.undoMove(); // 悔掉 AI 的
+      _board.undoMove(); // 悔掉玩家的
+    } else {
+      _board.undoMove();
+    }
     setState(() {
       _selected = null;
       _legalMoves = const [];
@@ -140,6 +174,11 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
       _selected = null;
       _legalMoves = const [];
       _isGameOver = false;
+      _isAiThinking = false;
+    });
+    // AI 先手时自动走第一步
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _triggerAiMoveIfNeeded();
     });
   }
 
@@ -152,6 +191,56 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
       if (!mounted) return;
       _showResultDialog(winner, reason);
     });
+  }
+
+  // ─── AI 走棋 ───
+
+  /// 检查是否需要 AI 走棋，如果是则触发
+  void _triggerAiMoveIfNeeded() {
+    if (!_isAiTurn || _isGameOver || _isAiThinking) return;
+    _executeAiMove();
+  }
+
+  /// 执行 AI 走棋
+  Future<void> _executeAiMove() async {
+    if (!_isAiTurn || _isGameOver) return;
+    setState(() => _isAiThinking = true);
+
+    final aiColor = widget.aiColor!;
+    final action = await thinkBanqiAiMove(
+      _board,
+      aiColor,
+      difficulty: widget.difficulty,
+    );
+
+    if (!mounted) return;
+
+    setState(() => _isAiThinking = false);
+
+    if (action == null) return;
+
+    // 执行 AI 动作
+    bool ok;
+    bool wasCapture = false;
+    if (action.isReveal) {
+      ok = _board.revealPiece(action.to.x, action.to.y);
+    } else {
+      ok = _board.makeMove(action.from.x, action.from.y, action.to.x, action.to.y);
+      if (ok) {
+        final rec = _board.history.last;
+        wasCapture = rec.isCapture || rec.isAttackerLost || rec.isMutualDestruction;
+      }
+    }
+
+    if (!ok) return;
+
+    setState(() {});
+    if (wasCapture) {
+      SoundService.playCapture();
+    } else {
+      SoundService.playMove();
+    }
+    _checkGameOver();
   }
 
   void _showResultDialog(ChessColor? winner, String reason) {
@@ -205,7 +294,7 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
     return Scaffold(
       backgroundColor: const Color(0xFFF5E6C8),
       appBar: AppBar(
-        title: const Text('翻棋对战'),
+        title: Text(_isAiMode ? '翻棋人机 · ${_difficultyLabel()}' : '翻棋对战'),
         backgroundColor: Colors.purple.shade700,
         foregroundColor: Colors.white,
         elevation: 0,
@@ -227,17 +316,27 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
   Widget _buildStatusStrip() {
     final assigned = _board.colorAssigned;
     final turnColor = _board.currentTurn;
-    final text = !assigned
-        ? '请翻棋定色 · 红方先翻（实际阵营以翻开结果为准）'
-        : '轮到 ${turnColor == ChessColor.red ? '红方' : '黑方'}';
+    final isAiTurnNow = _isAiTurn && _isAiThinking;
+    final String text;
+    if (!assigned) {
+      text = '请翻棋定色 · 红方先翻（实际阵营以翻开结果为准）';
+    } else if (isAiTurnNow) {
+      text = 'AI 思考中…';
+    } else {
+      final who = turnColor == ChessColor.red ? '红方' : '黑方';
+      final suffix = (_isAiMode && turnColor == widget.aiColor) ? '（AI）' : '';
+      text = '轮到 $who$suffix';
+    }
     final color = !assigned
         ? Colors.brown.shade800
         : (turnColor == ChessColor.red ? Colors.red.shade900 : Colors.black);
     final icon = !assigned
         ? Icons.help_outline
-        : (turnColor == ChessColor.red
-              ? Icons.circle
-              : Icons.circle_outlined);
+        : (isAiTurnNow
+              ? Icons.psychology
+              : (turnColor == ChessColor.red
+                  ? Icons.circle
+                  : Icons.circle_outlined));
 
     return Container(
       width: double.infinity,
@@ -266,9 +365,26 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
                 fontStyle: FontStyle.italic,
               ),
             ),
+          if (isAiTurnNow)
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
         ],
       ),
     );
+  }
+
+  String _difficultyLabel() {
+    switch (widget.difficulty) {
+      case BanqiAiDifficulty.easy:
+        return '简单';
+      case BanqiAiDifficulty.medium:
+        return '中等';
+      case BanqiAiDifficulty.hard:
+        return '困难';
+    }
   }
 
   /// 棋盘区域：保持 8.8:5.4 宽高比并居中
@@ -367,13 +483,15 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
   }
 
   Widget _buildActionBar() {
+    final canUndo = _board.history.isNotEmpty && !_isAiThinking;
+    final canReset = !_isAiThinking;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           OutlinedButton.icon(
-            onPressed: _board.history.isEmpty ? null : _undo,
+            onPressed: canUndo ? _undo : null,
             icon: const Icon(Icons.undo),
             label: const Text('悔棋'),
             style: OutlinedButton.styleFrom(
@@ -382,7 +500,7 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
             ),
           ),
           ElevatedButton.icon(
-            onPressed: _reset,
+            onPressed: canReset ? _reset : null,
             icon: const Icon(Icons.refresh),
             label: const Text('重开'),
             style: ElevatedButton.styleFrom(

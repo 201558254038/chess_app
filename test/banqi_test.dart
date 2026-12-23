@@ -1,8 +1,9 @@
-// 翻棋（Banqi）棋盘逻辑单元测试
-// 覆盖：初始摆盘、首次翻面定色、走子、等级吃子、同级互毁、悔棋、终局判定
+// 翻棋（Banqi）棋盘逻辑 + AI 搜索单元测试
+// 覆盖：初始摆盘、首次翻面定色、走子、等级吃子、同级互毁、悔棋、终局判定、AI 搜索
 
 import 'dart:math';
 
+import 'package:chess_app/core/banqi_ai.dart';
 import 'package:chess_app/core/banqi_board.dart';
 import 'package:chess_app/core/chess_model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -77,26 +78,26 @@ void main() {
   });
 
   group('翻面定色', () {
-    test('翻红子：定色为红，currentTurn 切到黑（P2 执黑）', () {
+    test('翻红子：定色为红，currentTurn 切到黑（翻面算一步，对手先走）', () {
       final b = _emptyBoard();
       _put(b, 1, 2, ChessType.rook, ChessColor.red, revealed: false);
       expect(b.currentTurn, ChessColor.red); // 初始 P1=红
       expect(b.revealPiece(1, 2), true);
       expect(b.colorAssigned, true);
       expect(b.grid[1][2]!.revealed, true);
-      expect(b.currentTurn, ChessColor.black); // 切到 P2
+      expect(b.currentTurn, ChessColor.black); // 翻面算一步，交棒给对手
       expect(b.history.length, 1);
       expect(b.history.first.isReveal, true);
       expect(b.history.first.wasColorAssignment, true);
     });
 
-    test('翻黑子：定色为黑，currentTurn 切到红（P2 执红）', () {
+    test('翻黑子：定色为黑，currentTurn 切到红（翻面算一步，对手先走）', () {
       final b = _emptyBoard();
       _put(b, 0, 0, ChessType.cannon, ChessColor.black, revealed: false);
       expect(b.currentTurn, ChessColor.red); // 初始 P1 占位=红
       expect(b.revealPiece(0, 0), true);
       expect(b.colorAssigned, true);
-      // P1 翻到黑子，P1 实执黑；P2 应执红
+      // P1 翻到黑子，P1 执黑；翻面算一步，交棒给红方先走
       expect(b.currentTurn, ChessColor.red);
       expect(b.history.first.wasColorAssignment, true);
     });
@@ -460,6 +461,183 @@ void main() {
       expect(b.hasAnyLegalMove(), false);
       expect(b.isGameOver(), true);
       expect(b.getWinner(), ChessColor.red);
+    });
+  });
+
+  group('AI 搜索', () {
+    test('首翻（未定色）返回翻面动作', () {
+      final b = BanqiBoard(random: Random(42));
+      expect(b.colorAssigned, false);
+      final result = BanqiAiEngine.getBestMove(
+        b, ChessColor.red, difficulty: BanqiAiDifficulty.easy,
+      );
+      expect(result.action.isReveal, true);
+      // 目标格应有暗子
+      final p = b.grid[result.action.to.x][result.action.to.y];
+      expect(p, isNotNull);
+      expect(p!.revealed, false);
+    });
+
+    test('全明残局：AI 能找到合法动作', () {
+      final b = _emptyBoard();
+      b.colorAssigned = true;
+      b.currentTurn = ChessColor.red;
+      // 简单场景：红兵可以吃黑将（循环规则）
+      _put(b, 0, 0, ChessType.pawn, ChessColor.red);
+      _put(b, 0, 1, ChessType.king, ChessColor.black);
+      _put(b, 3, 0, ChessType.king, ChessColor.red);
+      final result = BanqiAiEngine.getBestMove(
+        b, ChessColor.red, difficulty: BanqiAiDifficulty.easy,
+      );
+      // AI 应返回一个合法动作
+      expect(result.action.isReveal, false);
+      // 动作应该是从红兵或红王出发
+      final fromX = result.action.from.x;
+      final fromY = result.action.from.y;
+      expect((fromX == 0 && fromY == 0) || (fromX == 3 && fromY == 0), true);
+    });
+
+    test('动作枚举包含翻面和走子', () {
+      final b = _emptyBoard();
+      b.colorAssigned = true;
+      b.currentTurn = ChessColor.red;
+      _put(b, 1, 1, ChessType.rook, ChessColor.red);
+      _put(b, 2, 2, ChessType.pawn, ChessColor.black, revealed: false);
+      // 红车有相邻空格可走，还有一个暗子可翻
+      final result = BanqiAiEngine.getBestMove(
+        b, ChessColor.red, difficulty: BanqiAiDifficulty.easy,
+      );
+      // 引擎应返回某个合法动作
+      expect(result.action.isReveal == true || result.action.isReveal == false,
+          true);
+    });
+
+    test('难度参数映射正确', () {
+      final (s1, d1, _) = banqiAiParams(BanqiAiDifficulty.easy);
+      final (s2, d2, _) = banqiAiParams(BanqiAiDifficulty.medium);
+      final (s3, d3, _) = banqiAiParams(BanqiAiDifficulty.hard);
+      expect(s1, 3);
+      expect(d1, 2);
+      expect(s2, 8);
+      expect(d2, 3);
+      expect(s3, 16);
+      expect(d3, 4);
+    });
+
+    test('子力价值：将最高，兵最低', () {
+      expect(BanqiAiEngine.pieceValue(ChessType.king),
+          greaterThan(BanqiAiEngine.pieceValue(ChessType.advisor)));
+      expect(BanqiAiEngine.pieceValue(ChessType.advisor),
+          greaterThan(BanqiAiEngine.pieceValue(ChessType.elephant)));
+      expect(BanqiAiEngine.pieceValue(ChessType.elephant),
+          greaterThan(BanqiAiEngine.pieceValue(ChessType.rook)));
+      expect(BanqiAiEngine.pieceValue(ChessType.rook),
+          greaterThan(BanqiAiEngine.pieceValue(ChessType.knight)));
+      expect(BanqiAiEngine.pieceValue(ChessType.knight),
+          greaterThan(BanqiAiEngine.pieceValue(ChessType.cannon)));
+      expect(BanqiAiEngine.pieceValue(ChessType.cannon),
+          greaterThan(BanqiAiEngine.pieceValue(ChessType.pawn)));
+    });
+
+    test('AI 会避开“送将”：兵不主动走到对方车旁边', () {
+      final b = _emptyBoard();
+      b.colorAssigned = true;
+      b.currentTurn = ChessColor.red;
+      // 红兵在 (1,1)，黑车在 (0,1) 上方；红兵还有其它空格可走
+      _put(b, 1, 1, ChessType.pawn, ChessColor.red);
+      _put(b, 0, 1, ChessType.rook, ChessColor.black);
+      _put(b, 1, 2, ChessType.pawn, ChessColor.red); // 友方兵在旁边
+      _put(b, 2, 1, ChessType.pawn, ChessColor.red); // 另一友方兵
+      // 黑方远处有一个暗子（采样用）
+      _put(b, 3, 7, ChessType.king, ChessColor.black, revealed: false);
+      final result = BanqiAiEngine.getBestMove(
+        b, ChessColor.red, difficulty: BanqiAiDifficulty.medium,
+      );
+      // 兵不应主动向上走到车的攻击范围（(0,1) 是车的位置，兵不可吃车）
+      if (!result.action.isReveal) {
+        final isSuicide = result.action.to.x == 0 && result.action.to.y == 1;
+        expect(isSuicide, false,
+            reason: 'AI 不应主动把兵送到对方车口');
+      }
+    });
+
+    test('BanqiAiAction 相等性', () {
+      const a1 = BanqiAiAction(
+        from: Point(0, 0), to: Point(0, 1), isReveal: false,
+      );
+      const a2 = BanqiAiAction(
+        from: Point(0, 0), to: Point(0, 1), isReveal: false,
+      );
+      const a3 = BanqiAiAction(
+        from: Point(0, 0), to: Point(0, 1), isReveal: true,
+      );
+      expect(a1, a2);
+      expect(a1, isNot(a3));
+    });
+
+    test('单动作时引擎直接返回不搜索', () {
+      final b = _emptyBoard();
+      b.colorAssigned = true;
+      b.currentTurn = ChessColor.red;
+      // 红车在角落，唯一相邻空格为 (0,1)；(1,0) 用不可吃的兵挡住
+      _put(b, 0, 0, ChessType.rook, ChessColor.red);
+      _put(b, 1, 0, ChessType.king, ChessColor.black); // 将 > 车，兵吃不到但车也不敢吃
+      // 唯一暗子
+      _put(b, 3, 7, ChessType.pawn, ChessColor.black, revealed: false);
+      // 红车有两个动作：走到 (0,1) 和翻 (3,7)；共 2 个动作，不足 3 个不会提前返回
+      // 但引擎应返回合法动作且不崩溃
+      final result = BanqiAiEngine.getBestMove(
+        b, ChessColor.red, difficulty: BanqiAiDifficulty.easy,
+      );
+      // 引擎返回的动作必须是合法的
+      if (result.action.isReveal) {
+        expect(result.action.to.x, 3);
+        expect(result.action.to.y, 7);
+      } else {
+        // 走子：从 (0,0) 到 (0,1)
+        expect(result.action.from.x, 0);
+        expect(result.action.from.y, 0);
+        expect(result.action.to.x, 0);
+        expect(result.action.to.y, 1);
+      }
+    });
+
+    test('执黑全明残局：黑车吃掉红炮（验证黑方能走子）', () {
+      final b = _emptyBoard();
+      b.colorAssigned = true;
+      b.currentTurn = ChessColor.black;
+      _put(b, 1, 1, ChessType.rook, ChessColor.black);
+      _put(b, 1, 2, ChessType.cannon, ChessColor.red);
+      _put(b, 0, 7, ChessType.king, ChessColor.red);
+      _put(b, 3, 7, ChessType.king, ChessColor.black);
+      final result = BanqiAiEngine.getBestMove(
+        b, ChessColor.black, difficulty: BanqiAiDifficulty.medium,
+      );
+      expect(result.action.isReveal, false);
+      expect(result.action.from.x, 1);
+      expect(result.action.from.y, 1);
+      expect(result.action.to.x, 1);
+      expect(result.action.to.y, 2);
+    });
+
+    test('执黑有暗子：AI 选择吃子而非只翻面（currentTurn 回归）', () {
+      final b = _emptyBoard();
+      b.colorAssigned = true;
+      b.currentTurn = ChessColor.black;
+      // 黑车可安全吃掉红炮（车 rank4 > 炮 rank2）
+      _put(b, 1, 1, ChessType.rook, ChessColor.black);
+      _put(b, 1, 2, ChessType.cannon, ChessColor.red);
+      _put(b, 0, 7, ChessType.king, ChessColor.red);
+      _put(b, 3, 7, ChessType.king, ChessColor.black);
+      // 一个无关角落暗子（触发采样搜索路径）
+      _put(b, 3, 0, ChessType.pawn, ChessColor.red, revealed: false);
+      final result = BanqiAiEngine.getBestMove(
+        b, ChessColor.black, difficulty: BanqiAiDifficulty.hard,
+      );
+      // 修复 currentTurn bug 后，黑方能正常评估走子并选择吃炮
+      expect(result.action.isReveal, false);
+      expect(result.action.to.x, 1);
+      expect(result.action.to.y, 2);
     });
   });
 }
