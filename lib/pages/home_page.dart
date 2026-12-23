@@ -1,5 +1,6 @@
 // 游戏模式选择首页
-// 承载人人/人机/暗棋对战/暗棋人机四种模式入口，及难度与执子（先手/后手）选择弹窗
+// 承载人人/人机/暗棋对战/暗棋人机/翻棋对战/翻棋人机六种模式入口，及难度与执子（先手/后手）选择弹窗
+// 入口按钮按玩法族分组三联排（对战/暗棋/翻棋/残局），窄屏自动回退竖排
 
 import 'package:flutter/material.dart';
 
@@ -12,6 +13,21 @@ import 'game_page.dart';
 import 'history_page.dart';
 import 'position_setup_page.dart';
 import 'settings_page.dart';
+
+/// 首页模式入口描述（图标/文案/配色/点击动作）
+class _HomeButton {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onPressed;
+
+  const _HomeButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onPressed,
+  });
+}
 
 /// 游戏模式选择首页
 class GameModePage extends StatelessWidget {
@@ -306,242 +322,225 @@ class GameModePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 按玩法族分组的模式入口：每行一组（人人 → 人机 → 暗棋/翻棋族）
+    final groups = <List<_HomeButton>>[
+      [
+        _HomeButton(
+          icon: Icons.people,
+          label: '人人对战',
+          color: Colors.brown.shade700,
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => const ChessGamePage(isPvP: true),
+            ),
+          ),
+        ),
+        _HomeButton(
+          icon: Icons.smart_toy,
+          label: '人机对战',
+          color: Colors.brown.shade800,
+          onPressed: () => _showDifficultyDialog(context),
+        ),
+      ],
+      [
+        _HomeButton(
+          icon: Icons.dark_mode,
+          label: '暗棋对战',
+          color: Colors.indigo.shade700,
+          onPressed: () => _startDarkGame(context),
+        ),
+        _HomeButton(
+          icon: Icons.dark_mode_outlined,
+          label: '暗棋人机',
+          color: Colors.indigo.shade900,
+          onPressed: () => _showDarkAIDifficultyDialog(context),
+        ),
+      ],
+      [
+        _HomeButton(
+          icon: Icons.casino,
+          label: '翻棋对战',
+          color: Colors.purple.shade700,
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (context) => const BanqiGamePage()),
+          ),
+        ),
+        _HomeButton(
+          icon: Icons.casino_outlined,
+          label: '翻棋人机',
+          color: Colors.purple.shade900,
+          onPressed: () => _showBanqiAIDifficultyDialog(context),
+        ),
+      ],
+      [
+        _HomeButton(
+          icon: Icons.extension,
+          label: '残局挑战',
+          color: Colors.teal.shade700,
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (context) => const EndgamePage()),
+          ),
+        ),
+        _HomeButton(
+          icon: Icons.grid_view,
+          label: '自摆残局',
+          color: Colors.deepOrange.shade700,
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (context) => const PositionSetupPage()),
+          ),
+        ),
+      ],
+    ];
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5E6C8),
       body: LayoutBuilder(
         builder: (context, constraints) => SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 16),
           child: ConstrainedBox(
-            // 内容不高于视口时等高撑开以保持居中；超出（小屏/多一个入口）则自然滑动
+            // 内容不高于视口时等高撑开以保持居中；超出（小屏横卧）则自然滑动
             constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              '中国象棋',
-              style: TextStyle(
-                fontSize: 42,
-                fontWeight: FontWeight.bold,
-                color: Colors.brown.shade900,
-                letterSpacing: 4,
-              ),
-            ),
-            const SizedBox(height: 60),
+            child: Center(
+              child: ConstrainedBox(
+                // Web/桌面宽窗时限制内容列宽，避免按钮被拉得过宽
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text(
+                        '中国象棋',
+                        style: TextStyle(
+                          fontSize: 42,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF4E342E),
+                          letterSpacing: 4,
+                        ),
+                      ),
+                      const SizedBox(height: 40),
+                      for (final group in groups) ...[
+                        _GroupRow(buttons: group),
+                        const SizedBox(height: 14),
+                      ],
+                      const SizedBox(height: 16),
 
-            // 人人对战按钮
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 16,
-                ),
-                backgroundColor: Colors.brown.shade700,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.people, size: 28),
-              label: const Text('人人对战', style: TextStyle(fontSize: 20)),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const ChessGamePage(isPvP: true),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 24),
+                      // 历史对局与设置入口（底部文字按钮行）
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          // 历史对局入口（往局棋谱列表 + 回放）
+                          TextButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const HistoryPage(),
+                              ),
+                            ),
+                            icon: const Icon(Icons.history, size: 20),
+                            label: const Text('历史对局'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.brown.shade800,
+                            ),
+                          ),
+                          const SizedBox(width: 24),
 
-            // 人机对战按钮
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 16,
-                ),
-                backgroundColor: Colors.brown.shade800,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.smart_toy, size: 28),
-              label: const Text('人机对战', style: TextStyle(fontSize: 20)),
-              onPressed: () => _showDifficultyDialog(context),
-            ),
-            const SizedBox(height: 24),
-
-            // 暗棋对战按钮
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 16,
-                ),
-                backgroundColor: Colors.indigo.shade700,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.dark_mode, size: 28),
-              label: const Text('暗棋对战', style: TextStyle(fontSize: 20)),
-              onPressed: () => _startDarkGame(context),
-            ),
-            const SizedBox(height: 24),
-
-            // 暗棋人机按钮
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 16,
-                ),
-                backgroundColor: Colors.indigo.shade900,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.dark_mode_outlined, size: 28),
-              label: const Text('暗棋人机', style: TextStyle(fontSize: 20)),
-              onPressed: () => _showDarkAIDifficultyDialog(context),
-            ),
-            const SizedBox(height: 24),
-
-            // 翻棋对战按钮（半边棋盘、暗子随机、翻面定色、等级吃子）
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 16,
-                ),
-                backgroundColor: Colors.purple.shade700,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.casino, size: 28),
-              label: const Text('翻棋对战', style: TextStyle(fontSize: 20)),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const BanqiGamePage(),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 24),
-
-            // 翻棋人机按钮（采样 + Alpha-Beta，多难度）
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 16,
-                ),
-                backgroundColor: Colors.purple.shade900,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.casino_outlined, size: 28),
-              label: const Text('翻棋人机', style: TextStyle(fontSize: 20)),
-              onPressed: () => _showBanqiAIDifficultyDialog(context),
-            ),
-            const SizedBox(height: 24),
-
-            // 残局挑战入口（按正解线逐步通关的经典杀局题集）
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 16,
-                ),
-                backgroundColor: Colors.teal.shade700,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.extension, size: 28),
-              label: const Text('残局挑战', style: TextStyle(fontSize: 20)),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const EndgamePage(),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 24),
-
-            // 自摆残局入口（自由摆子后交 AI 陪练或双方手走拆棋）
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 36,
-                  vertical: 16,
-                ),
-                backgroundColor: Colors.deepOrange.shade700,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: const Icon(Icons.grid_view, size: 28),
-              label: const Text('自摆残局', style: TextStyle(fontSize: 20)),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const PositionSetupPage(),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 36),
-
-            // 历史对局与设置入口（底部文字按钮行）
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // 历史对局入口（往局棋谱列表 + 回放）
-                TextButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => const HistoryPage(),
-                    ),
-                  ),
-                  icon: const Icon(Icons.history, size: 20),
-                  label: const Text('历史对局'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.brown.shade800,
+                          // 设置入口（音效/评估条等偏好项）
+                          TextButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const SettingsPage(),
+                              ),
+                            ),
+                            icon: const Icon(Icons.settings, size: 20),
+                            label: const Text('设置'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.brown.shade800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 24),
-
-                // 设置入口（音效/评估条等偏好项）
-                TextButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => const SettingsPage(),
-                    ),
-                  ),
-                  icon: const Icon(Icons.settings, size: 20),
-                  label: const Text('设置'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.brown.shade800,
-                  ),
-                ),
-              ],
-            ),
-          ],
+              ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 一组模式入口的排布：宽屏横向等分并排，窄屏（约 400px 以下）回退竖排
+class _GroupRow extends StatelessWidget {
+  final List<_HomeButton> buttons;
+  const _GroupRow({required this.buttons});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 400) {
+          // 竖排回退：整组包一个 IntrinsicHeight 让各钮均分高度
+          return IntrinsicHeight(
+            child: Column(
+              children: [
+                for (int i = 0; i < buttons.length; i++) ...[
+                  _ModeButton(button: buttons[i]),
+                  if (i != buttons.length - 1) const SizedBox(height: 14),
+                ],
+              ],
+            ),
+          );
+        }
+        // 横排：Expanded 等分等宽
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (int i = 0; i < buttons.length; i++) ...[
+                Expanded(child: _ModeButton(button: buttons[i])),
+                if (i != buttons.length - 1) const SizedBox(width: 14),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 单个模式入口卡片钮：图标居上、文案居下，同组自动等高
+class _ModeButton extends StatelessWidget {
+  final _HomeButton button;
+  const _ModeButton({required this.button});
+
+  @override
+  Widget build(BuildContext context) {
+    return ElevatedButton(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: button.color,
+        foregroundColor: Colors.white,
+        elevation: 2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+      ),
+      onPressed: button.onPressed,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(button.icon, size: 32),
+            const SizedBox(height: 8),
+            Text(
+              button.label,
+              style: const TextStyle(fontSize: 18),
+              textAlign: TextAlign.center,
+            ),
+          ],
         ),
       ),
     );
