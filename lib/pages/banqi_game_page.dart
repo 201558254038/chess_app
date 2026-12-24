@@ -39,25 +39,34 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
   bool _isGameOver = false;
   bool _isAiThinking = false;
 
-  /// 是否为 AI 模式
-  bool get _isAiMode => widget.aiColor != null;
-
-  /// AI 是否该走棋
-  bool get _isAiTurn =>
-      _isAiMode &&
-      !_isGameOver &&
-      _board.colorAssigned &&
-      _board.currentTurn == widget.aiColor;
+  /// 实际 AI 阵营：初始取 widget.aiColor，首次翻面定色后按翻出颜色重算。
+  /// （翻棋规则：翻出黑子 → 翻棋者执黑，对手执红先走 → AI 变为红方）
+  ChessColor? _actualAiColor;
 
   @override
   void initState() {
     super.initState();
     SoundService.init();
     _board = BanqiBoard();
+    _actualAiColor = widget.aiColor;
     // AI 先手时自动走第一步
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _triggerAiMoveIfNeeded();
     });
+  }
+
+  /// 是否为 AI 模式
+  bool get _isAiMode => widget.aiColor != null;
+
+  /// AI 是否该走棋（使用动态 _actualAiColor 而非静态 widget.aiColor）
+  /// 未定色时，若 AI 颜色与 currentTurn 一致则 AI 应先翻（用户选了"后手"）
+  bool get _isAiTurn {
+    if (!_isAiMode || _isGameOver) return false;
+    if (!_board.colorAssigned) {
+      // 首翻前：currentTurn 固定 red，widget.aiColor==red 时 AI 先翻
+      return _actualAiColor == _board.currentTurn;
+    }
+    return _board.currentTurn == _actualAiColor;
   }
 
   // ─── 交互 ───
@@ -68,6 +77,8 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
   /// 已选中时点击非相邻暗子仅取消选中，避免误触翻面。
   void _onTap(Point<int> cell) {
     if (_isGameOver || _isAiThinking) return; // AI 思考中禁止交互
+    // 未定色时若轮到 AI 先翻，屏蔽人类操作
+    if (!_board.colorAssigned && _isAiTurn) return;
     final r = cell.x, c = cell.y;
     final piece = _board.grid[r][c];
 
@@ -126,6 +137,10 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
     if (piece != null && !piece.revealed) {
       final ok = _board.revealPiece(r, c);
       if (!ok) return;
+      // 首次定色：翻出的颜色决定玩家阵营，AI 阵营随之确定
+      if (_board.history.last.wasColorAssignment) {
+        _actualAiColor = _board.currentTurn; // 交棒后 currentTurn 即 AI 方
+      }
       setState(() {});
       SoundService.playMove();
       _checkGameOver();
@@ -161,10 +176,20 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
     } else {
       _board.undoMove();
     }
+    // 若悔回到未定色状态，恢复初始 aiColor
+    if (!_board.colorAssigned) {
+      _actualAiColor = widget.aiColor;
+    }
     setState(() {
       _selected = null;
       _legalMoves = const [];
       _isGameOver = false;
+    });
+    // 悔棋后若轮到 AI（后手悔回初始态、或“先手”悔到奇数步后需 AI 重走）
+    // 同步尝试 + postFrame 保底，确保 AI 一定触发
+    _triggerAiMoveIfNeeded();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_isAiThinking) _triggerAiMoveIfNeeded();
     });
   }
 
@@ -175,6 +200,7 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
       _legalMoves = const [];
       _isGameOver = false;
       _isAiThinking = false;
+      _actualAiColor = widget.aiColor;
     });
     // AI 先手时自动走第一步
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -206,7 +232,7 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
     if (!_isAiTurn || _isGameOver) return;
     setState(() => _isAiThinking = true);
 
-    final aiColor = widget.aiColor!;
+    final aiColor = _actualAiColor!;
     final action = await thinkBanqiAiMove(
       _board,
       aiColor,
@@ -224,6 +250,10 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
     bool wasCapture = false;
     if (action.isReveal) {
       ok = _board.revealPiece(action.to.x, action.to.y);
+      // AI 首翻定色：翻出的颜色即 AI 阵营
+      if (ok && _board.history.last.wasColorAssignment) {
+        _actualAiColor = _board.history.last.movedPiece.color;
+      }
     } else {
       ok = _board.makeMove(action.from.x, action.from.y, action.to.x, action.to.y);
       if (ok) {
@@ -232,7 +262,13 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
       }
     }
 
-    if (!ok) return;
+    if (!ok) {
+      // AI 动作执行失败（极罕见，如盘面状态与快照不一致）：延迟重试
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _triggerAiMoveIfNeeded();
+      });
+      return;
+    }
 
     setState(() {});
     if (wasCapture) {
@@ -319,12 +355,15 @@ class _BanqiGamePageState extends State<BanqiGamePage> {
     final isAiTurnNow = _isAiTurn && _isAiThinking;
     final String text;
     if (!assigned) {
-      text = '请翻棋定色 · 红方先翻（实际阵营以翻开结果为准）';
+      final aiFirst = _isAiMode && _actualAiColor == _board.currentTurn;
+      text = aiFirst
+          ? 'AI 先翻定色中…'
+          : '请翻棋定色 · 先翻定阵营（翻到哪色即执哪色）';
     } else if (isAiTurnNow) {
       text = 'AI 思考中…';
     } else {
       final who = turnColor == ChessColor.red ? '红方' : '黑方';
-      final suffix = (_isAiMode && turnColor == widget.aiColor) ? '（AI）' : '';
+      final suffix = (_isAiMode && turnColor == _actualAiColor) ? '（AI）' : '';
       text = '轮到 $who$suffix';
     }
     final color = !assigned
